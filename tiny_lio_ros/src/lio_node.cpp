@@ -72,7 +72,7 @@ void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg)
 void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
     // TODO: convert PointCloud2 -> our Cloud type
-    tiny_lio::Cloud cloud;
+    tiny_lio_core::Cloud cloud;
 
     std::lock_guard<std::mutex> lock(buffer_mutex_);
     lidar_buffer_.push_back(std::move(cloud));
@@ -91,7 +91,7 @@ void TinyLioNode::publish_odometry(const rclcpp::Time& stamp)
     odom_pub_->publish(odom);
 }
 
-void TinyLioNode::publish_cloud(const tiny_lio::Cloud& /*cloud*/, const rclcpp::Time& stamp)
+void TinyLioNode::publish_cloud(const tiny_lio_core::Cloud& /*cloud*/, const rclcpp::Time& stamp)
 {
     sensor_msgs::msg::PointCloud2 msg;
     // TODO: convert our Cloud type -> PointCloud2
