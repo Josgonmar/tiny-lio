@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.8)
+project(tiny_lio_core)
+
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED NO_MODULE)
+
+# manif is vendored as a git submodule (header-only). We deliberately do not
+# add_subdirectory() it: that would pull in its tests/install rules. Instead
+# we expose its headers (plus the bundled tl-optional) as an interface target.
+set(MANIF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/manif)
+if(NOT EXISTS ${MANIF_DIR}/include/manif/manif.h)
+  message(FATAL_ERROR "manif submodule missing. Run: git submodule update --init --recursive")
+endif()
+add_library(manif_vendored INTERFACE)
+target_include_directories(manif_vendored SYSTEM INTERFACE
+  $<BUILD_INTERFACE:${MANIF_DIR}/include>
+  $<BUILD_INTERFACE:${MANIF_DIR}/external/tl>
+  $<INSTALL_INTERFACE:include/${PROJECT_NAME}/thirdparty>
+)
+target_link_libraries(manif_vendored INTERFACE Eigen3::Eigen)
+
+add_library(tiny_lio_core
+  src/state.cpp
+)
+target_include_directories(tiny_lio_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(tiny_lio_core PUBLIC manif_vendored Eigen3::Eigen)
+
+install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY ${MANIF_DIR}/include/manif ${MANIF_DIR}/external/tl/tl
+  DESTINATION include/${PROJECT_NAME}/thirdparty)
+install(TARGETS tiny_lio_core manif_vendored
+  EXPORT export_tiny_lio_core
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_state test/test_state.cpp)
+  target_link_libraries(test_state tiny_lio_core)
+endif()
+
+ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
+ament_export_dependencies(Eigen3)
+ament_package()

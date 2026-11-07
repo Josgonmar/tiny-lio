@@ -9,7 +9,7 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    pkg = get_package_share_directory('tiny_lio')
+    pkg = get_package_share_directory('tiny_lio_ros')
 
     config = LaunchConfiguration('config')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -26,9 +26,9 @@ def generate_launch_description():
             'rviz', default_value='true', description='Launch RViz'),
 
         Node(
-            package='tiny_lio',
-            executable='lio_node',
-            name='tiny_lio',
+            package='tiny_lio_ros',
+            executable='tiny_lio_node',
+            name='tiny_lio_node',
             output='screen',
             parameters=[config, {'use_sim_time': use_sim_time}],
         ),

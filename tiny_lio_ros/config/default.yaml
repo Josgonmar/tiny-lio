@@ -1,4 +1,4 @@
-tiny_lio:
+tiny_lio_node:
   ros__parameters:
     topics:
       lidar: "/points"

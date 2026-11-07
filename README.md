@@ -10,6 +10,6 @@ with Eigen + [manif](https://github.com/artivis/manif). ROS 2 Jazzy.
   `git submodule update --init --recursive`
 
 ## Build & run
-    colcon build --packages-select tiny_lio
+    colcon build --packages-up-to tiny_lio_ros
     source install/setup.bash
-    ros2 launch tiny_lio tiny_lio.launch.py
+    ros2 launch tiny_lio_ros tiny_lio.launch.py
