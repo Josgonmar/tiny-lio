@@ -34,6 +34,7 @@ target_link_libraries(manif_vendored INTERFACE Eigen3::Eigen)
 
 add_library(tiny_lio_core
   src/state.cpp
+  src/imu.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -54,6 +55,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_state test/test_state.cpp)
   target_link_libraries(test_state tiny_lio_core)
+  ament_add_gtest(test_imu test/test_imu.cpp)
+  target_link_libraries(test_imu tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
