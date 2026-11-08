@@ -9,7 +9,7 @@ Stack:
 - ROS 2 Jazzy, `ament_cmake`
 - Eigen 3 for linear algebra
 - `manif` for Lie group operations (SO3, SE3, retractions, Jacobians)
-- `wavemap` (https://github.com/ethz-asl/wavemap) for volumetric mapping, as a separate and optional module
+- `VoxelMap` (https://github.com/HViktorTsoi/PV-LIO/tree/master) for local mapping.
 - GoogleTest for unit tests
 
 ## 2. Assistant role: tutor and reviewer, NOT implementer
@@ -31,12 +31,11 @@ This is a learning project. The user wants to write the code himself.
 1. **Conventions and algebra:** define the state vector, frames (`world`, `imu`, `lidar`), quaternion order, manif tangent conventions, and noise models.
 2. **IMU propagation:** integration of position, velocity, orientation and covariance. Verify with synthetic data or a real bag.
 3. **Deskewing (motion compensation):** correct each LiDAR scan point using the propagated trajectory.
-4. **Local map:** start with a hashed voxel map (simpler than ikd-tree). Only consider more complex structures if a measured performance problem appears.
-5. **Correspondence search:** plane and edge/corner points, or simple nearest neighbors. Justify the choice.
+4. **Local map:** Use [PV-LIO](https://github.com/HViktorTsoi/PV-LIO/tree/master)'s implementation of [VoxelMap](https://github.com/hku-mars/VoxelMap) as it calculates the covariance of each <LiDAR point, planar feature> correspondence according to the LiDAR ranging model and uses it as confidence ratio to guide the update of KF to enable robust pose estimation in degenerated scenarios.
+5. **Correspondence search:** The one that adjusts to [VoxelMap](https://github.com/hku-mars/VoxelMap)'s implementation.
 6. **IEKF update:** Gauss-Newton iteration on the manifold, with convergence criterion, covariance update and, if applicable, the Joseph form.
 7. **ROS 2 integration:** node, subscribers (`sensor_msgs/Imu`, `sensor_msgs/PointCloud2`), publication of `nav_msgs/Odometry` and `tf2`. Keep the logic in a library with no ROS dependencies so it can be tested.
-8. **Mapping with wavemap:** independent module that consumes the estimated odometry.
-9. **Evaluation:** trajectories and errors (e.g., ATE/RPE with `evo`), computation time per stage.
+8. **Evaluation:** trajectories and errors (e.g., ATE/RPE with `evo`), computation time per stage.
 
 Before starting a step, confirm the previous one has been validated (test or experiment).
 
@@ -84,11 +83,10 @@ ws/src/
 │   ├── include/tiny_lio_core/
 │   ├── src/
 │   └── test/        # GoogleTest, includes Jacobian verification
-├── tiny_lio_ros/         # ROS 2 node: subscriptions, publishers, tf2
-│   ├── launch/
-│   ├── config/
-│   └── src/
-└── lio_mapping/     # (optional) wavemap integration
+└── tiny_lio_ros/         # ROS 2 node: subscriptions, publishers, tf2
+    ├── launch/
+    ├── config/
+    └── src/
 ```
 
 ## 7. Testing and validation
