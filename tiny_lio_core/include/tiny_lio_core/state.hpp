@@ -44,11 +44,11 @@ struct State
     using Tangent = Eigen::Matrix<double, DOF, 1>;   // error state δx
     using Cov     = Eigen::Matrix<double, DOF, DOF>; // covariance of δx
 
-    manif::SO3d     R  = manif::SO3d::Identity(); // orientation of the IMU in the world
-    Eigen::Vector3d p  = Eigen::Vector3d::Zero(); // position of the IMU in the world      [m]
-    Eigen::Vector3d v  = Eigen::Vector3d::Zero(); // velocity of the IMU in the world      [m/s]
-    Eigen::Vector3d bg = Eigen::Vector3d::Zero(); // gyroscope bias (IMU frame)            [rad/s]
-    Eigen::Vector3d ba = Eigen::Vector3d::Zero(); // accelerometer bias (IMU frame)        [m/s²]
+    manif::SO3d     R  = manif::SO3d::Identity();          // orientation of the IMU in the world
+    Eigen::Vector3d p  = Eigen::Vector3d::Zero();          // position of the IMU in the world      [m]
+    Eigen::Vector3d v  = Eigen::Vector3d::Zero();          // velocity of the IMU in the world      [m/s]
+    Eigen::Vector3d bg = Eigen::Vector3d::Zero();          // gyroscope bias (IMU frame)            [rad/s]
+    Eigen::Vector3d ba = Eigen::Vector3d::Zero();          // accelerometer bias (IMU frame)        [m/s²]
     Eigen::Vector3d g  = Eigen::Vector3d(0.0, 0.0, -9.81); // gravity in the world frame   [m/s²]
 
     // x ⊞ δx  (retraction): returns the state obtained by applying the error delta_x to this one.

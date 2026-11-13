@@ -72,4 +72,45 @@ State::Cov error_state_transition(const State& state, const ImuSample& imu_sampl
     return F_d;
 }
 
+NoiseJacobian noise_jacobian(const State& state)
+{
+    // Zero everywhere except the four blocks below: position and gravity have no noise input,
+    // and each noise drives exactly one row block.
+    NoiseJacobian G = NoiseJacobian::Zero();
+
+    const Eigen::Matrix3d identity_3x3 = Eigen::Matrix3d::Identity();
+
+    // δθ_dot = … − n_g            (the true rate is ω_m − b_g − n_g, hence the minus sign)
+    G.block<3, 3>(State::Idx::R, NoiseIdx::NG) = -identity_3x3;
+
+    // δv_dot = … − R̂ n_a         (accel noise is in the IMU frame; R̂ takes it to the world frame)
+    G.block<3, 3>(State::Idx::V, NoiseIdx::NA) = -state.R.rotation();
+
+    // δb_g_dot = n_bg,  δb_a_dot = n_ba     (bias random walks)
+    G.block<3, 3>(State::Idx::BG, NoiseIdx::NBG) = identity_3x3;
+    G.block<3, 3>(State::Idx::BA, NoiseIdx::NBA) = identity_3x3;
+
+    return G;
+}
+
+State::Cov propagate_covariance(
+        const State&      state,             // nominal state at the START of the step (not propagated yet)
+        const ImuSample&  imu_sample,        // raw IMU measurement of this step, used to build F_d
+        const State::Cov& covariance,        // P_k: covariance of the error state before the step (18x18)
+        const NoiseCov&   noise_density_cov, // Q_c: continuous noise densities squared (12x12), no Δt in it
+        double            dt_secs)           // step length Δt [s]
+{
+    // F_d: discrete error-state transition matrix of this step (18x18), F_d ≈ I + F Δt.
+    const State::Cov F_d = error_state_transition(state, imu_sample, dt_secs);
+
+    // G: noise Jacobian (18x12), maps the IMU noise vector n into the error-state rates. No Δt.
+    const NoiseJacobian G = noise_jacobian(state);
+
+    // P_{k+1} (18x18) = F_d P_k F_dᵀ                 <- existing uncertainty, transported
+    //                 + G Q_c Gᵀ Δt                  <- new uncertainty injected during the step
+    const State::Cov P = F_d * covariance * F_d.transpose() + G * noise_density_cov * G.transpose() * dt_secs;
+
+    return P;
+}
+
 } // namespace tiny_lio_core

@@ -9,6 +9,8 @@
 
 using tiny_lio_core::error_state_transition;
 using tiny_lio_core::ImuSample;
+using tiny_lio_core::noise_jacobian;
+using tiny_lio_core::NoiseJacobian;
 using tiny_lio_core::propagate;
 using tiny_lio_core::State;
 
@@ -107,6 +109,72 @@ TEST_F(JacobianTest, ErrorStateTransitionMatchesFiniteDifferences)
             }
         }
     }
+}
+
+// The noise Jacobian G, columns of the two MEASUREMENT noises (n_g, n_a).
+//
+// The noise enters the model as a shift of the measurement: the true rate is ω_m − b_g − n_g, so
+// +ε in n_g is the same as calling `propagate` with gyro − ε (same for accel). The numerical
+// derivative of the error after one step, divided by Δt, must be G (which has no Δt in it).
+//
+// The bias-noise columns (n_bg, n_ba) cannot be checked this way: `propagate` leaves the biases
+// unchanged (the mean of a random walk does not move), so they are checked structurally below.
+TEST_F(JacobianTest, NoiseJacobianMeasurementColumnsMatchFiniteDifferences)
+{
+    constexpr int kMeasurementNoiseDim = tiny_lio_core::NoiseIdx::NBG; // n_g and n_a: 6 columns
+    // Relative to entries of size ~1. The first-order model neglects O(Δt) effects (for example
+    // the ½Δt² position response), ~5e-4 here. A wrong sign or a missing block is >= ~1.
+    constexpr double kNoiseTol = 1e-2;
+
+    for (int trial = 0; trial < 20; ++trial) {
+        const State     state      = random_state();
+        const ImuSample imu_sample = random_imu_sample();
+        const State     nominal    = propagate(state, imu_sample, kStepSecs);
+
+        Eigen::Matrix<double, State::DOF, kMeasurementNoiseDim> numerical;
+        for (int j = 0; j < kMeasurementNoiseDim; ++j) {
+            Eigen::Vector3d shift = Eigen::Vector3d::Zero();
+            shift(j % 3)          = kFiniteDiffStep;
+
+            ImuSample plus_sample  = imu_sample;
+            ImuSample minus_sample = imu_sample;
+            // Noise +ε  <=>  measurement −ε  (gyro columns first, then accel columns).
+            Eigen::Vector3d& plus_measurement  = (j < 3) ? plus_sample.gyro : plus_sample.accel;
+            Eigen::Vector3d& minus_measurement = (j < 3) ? minus_sample.gyro : minus_sample.accel;
+            plus_measurement -= shift;
+            minus_measurement += shift;
+
+            const State::Tangent plus  = propagate(state, plus_sample, kStepSecs).boxminus(nominal);
+            const State::Tangent minus = propagate(state, minus_sample, kStepSecs).boxminus(nominal);
+
+            numerical.col(j) = (plus - minus) / (2.0 * kFiniteDiffStep * kStepSecs);
+        }
+
+        const NoiseJacobian analytic = noise_jacobian(state);
+
+        EXPECT_LT((analytic.leftCols<kMeasurementNoiseDim>() - numerical).cwiseAbs().maxCoeff(), kNoiseTol)
+                << "trial " << trial;
+    }
+}
+
+// The bias-noise columns and the overall sparsity: the bias random walks drive their own rows with
+// an identity, and everything that is not one of the four blocks of G is exactly zero.
+TEST_F(JacobianTest, NoiseJacobianHasExpectedBiasBlocksAndSparsity)
+{
+    const NoiseJacobian noise_jac = noise_jacobian(random_state());
+
+    // Position (rows P) and gravity (rows G) receive no noise at all.
+    const double position_rows_max = noise_jac.middleRows<3>(State::Idx::P).cwiseAbs().maxCoeff();
+    const double gravity_rows_max  = noise_jac.middleRows<3>(State::Idx::G).cwiseAbs().maxCoeff();
+    EXPECT_EQ(position_rows_max, 0.0);
+    EXPECT_EQ(gravity_rows_max, 0.0);
+
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BG, tiny_lio_core::NoiseIdx::NBG)), Eigen::Matrix3d::Identity());
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BA, tiny_lio_core::NoiseIdx::NBA)), Eigen::Matrix3d::Identity());
+
+    // Each bias noise drives only its own row block.
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BG, tiny_lio_core::NoiseIdx::NBA)), Eigen::Matrix3d::Zero());
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BA, tiny_lio_core::NoiseIdx::NBG)), Eigen::Matrix3d::Zero());
 }
 
 // The analytic F_d is only first order in Δt, so its error must shrink like Δt²: halving Δt
