@@ -35,6 +35,7 @@ target_link_libraries(manif_vendored INTERFACE Eigen3::Eigen)
 add_library(tiny_lio_core
   src/state.cpp
   src/imu.cpp
+  src/deskew.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -67,6 +68,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_imu_simulation tiny_lio_core)
   ament_add_gtest(test_pose test/test_pose.cpp)
   target_link_libraries(test_pose tiny_lio_core)
+  ament_add_gtest(test_deskew test/test_deskew.cpp)
+  target_link_libraries(test_deskew tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)

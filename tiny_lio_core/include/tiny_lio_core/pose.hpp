@@ -49,4 +49,13 @@ inline std::optional<Pose> interpolate_pose(const Pose& pose_a, const Pose& pose
     return interpolated_pose;
 }
 
+// ^W T_I as a rigid transform: maps coordinates in the IMU frame to coordinates in the world frame.
+inline Eigen::Isometry3d to_isometry(const Pose& pose)
+{
+    Eigen::Isometry3d W_T_I = Eigen::Isometry3d::Identity();
+    W_T_I.linear()          = pose.R.rotation();
+    W_T_I.translation()     = pose.p;
+    return W_T_I;
+}
+
 } // namespace tiny_lio_core

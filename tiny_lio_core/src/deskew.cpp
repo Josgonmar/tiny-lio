@@ -1,0 +1,116 @@
+#include "tiny_lio_core/deskew.hpp"
+
+#include <algorithm>
+#include <optional>
+
+namespace tiny_lio_core {
+
+namespace {
+
+struct PoseLookup
+{
+    Pose pose;
+    bool clamped; // the requested time was outside the buffer
+};
+
+// IMU pose at `time_sec`, interpolated from the two buffered poses around it. A time outside the
+// buffer is clamped to its first/last pose. Returns nullopt if the buffer has fewer than two poses
+// (or two poses with the same timestamp, which breaks the precondition).
+std::optional<PoseLookup> pose_at(const std::deque<Pose>& pose_buffer, double time_sec)
+{
+    if (pose_buffer.size() < 2)
+        return std::nullopt;
+
+    const double first_time_sec = pose_buffer.front().time_sec;
+    const double last_time_sec  = pose_buffer.back().time_sec;
+    const bool   clamped        = time_sec < first_time_sec || time_sec > last_time_sec;
+    const double query_time_sec = std::clamp(time_sec, first_time_sec, last_time_sec);
+
+    // First pose with time >= query. It always exists because query <= last_time_sec.
+    auto upper = std::lower_bound(
+            pose_buffer.begin(), pose_buffer.end(), query_time_sec,
+            [](const Pose& pose, double time) { return pose.time_sec < time; });
+
+    // query == first pose time: there is no pose before it, so bracket with (first, second) at s = 0.
+    if (upper == pose_buffer.begin())
+        ++upper;
+
+    const std::optional<Pose> pose = interpolate_pose(*(upper - 1), *upper, query_time_sec);
+    if (!pose)
+        return std::nullopt;
+
+    return PoseLookup{*pose, clamped};
+}
+
+} // namespace
+
+Eigen::Vector3d deskew_point(
+        const Eigen::Vector3d&   skewed_point,
+        const Pose&              pose_t_i,
+        const Eigen::Isometry3d& I_ref_T_W,
+        const Eigen::Isometry3d& L_T_I)
+{
+    const Eigen::Isometry3d W_T_I_i = to_isometry(pose_t_i);
+    const Eigen::Isometry3d I_T_L   = L_T_I.inverse(); // cheap for a rigid transform: Rᵀ, −Rᵀt
+
+    // Isometry3d * Vector3d applies rotation AND translation to a 3D point: no homogeneous vector needed.
+    return L_T_I * I_ref_T_W * W_T_I_i * I_T_L * skewed_point;
+}
+
+DeskewResult deskew_pointcloud(
+        const PointCloud&         input,
+        const std::deque<Pose>&   pose_buffer,
+        const Eigen::Isometry3d&  L_T_I,
+        PointCloud&               output)
+{
+    DeskewResult result;
+
+    if (input.points.empty()) {
+        output.points.clear();
+        output.start_time_sec = input.start_time_sec;
+        result.success        = true;
+        return result;
+    }
+
+    // Reference time: the latest point of the scan. The points are not assumed to be sorted.
+    double max_offset_time_sec = input.points.front().offset_time_sec;
+    for (const Point3D& point : input.points)
+        max_offset_time_sec = std::max(max_offset_time_sec, point.offset_time_sec);
+
+    const std::optional<PoseLookup> reference = pose_at(pose_buffer, input.start_time_sec + max_offset_time_sec);
+    if (!reference) {
+        output = input; // nothing can be deskewed: hand the scan back untouched
+        return result;
+    }
+
+    // Once per scan: the part of the chain that does not depend on the point.
+    const Eigen::Isometry3d I_ref_T_W = to_isometry(reference->pose).inverse();
+
+    output.points.resize(input.points.size());
+    output.start_time_sec = reference->pose.time_sec;
+
+    for (std::size_t i = 0; i < input.points.size(); ++i) {
+        const Point3D& point_in  = input.points[i];
+        Point3D&       point_out = output.points[i];
+
+        point_out.offset_time_sec = 0.0; // every output point is at the reference instant
+
+        const double                    point_time_sec = input.start_time_sec + point_in.offset_time_sec;
+        const std::optional<PoseLookup> lookup         = pose_at(pose_buffer, point_time_sec);
+
+        if (!lookup) {
+            point_out.xyz = point_in.xyz;
+            ++result.num_untouched_points;
+            continue;
+        }
+        if (lookup->clamped)
+            ++result.num_clamped_points;
+
+        point_out.xyz = deskew_point(point_in.xyz, lookup->pose, I_ref_T_W, L_T_I);
+    }
+
+    result.success = true;
+    return result;
+}
+
+} // namespace tiny_lio_core
