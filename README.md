@@ -1,5 +1,5 @@
 # tiny-lio
-The tiniest and simplest implementation of a lidar-inertial odometry algorithm based on a EKFoM. Coded in C++ and ros2 to learn about the method.
+The tiniest and simplest implementation of a lidar-inertial odometry algorithm based on a IEKFoM. Coded in C++ and ros2 to learn about the method.
 
 Minimal FAST-LIO2-style LiDAR-inertial odometry (IEKFoM) written from scratch
 with Eigen + [manif](https://github.com/artivis/manif). ROS 2 Jazzy.
