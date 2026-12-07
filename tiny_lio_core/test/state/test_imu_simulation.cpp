@@ -20,8 +20,8 @@
 #include <iostream>
 #include <random>
 
-#include "tiny_lio_core/imu.hpp"
-#include "tiny_lio_core/state.hpp"
+#include "tiny_lio_core/state/imu.hpp"
+#include "tiny_lio_core/state/state.hpp"
 
 using tiny_lio_core::ImuSample;
 using tiny_lio_core::NoiseCov;

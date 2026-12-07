@@ -2,7 +2,7 @@
 
 #include <unordered_map>
 
-#include "tiny_lio_core/voxel_index.hpp"
+#include "tiny_lio_core/map/voxel_index.hpp"
 
 using tiny_lio_core::VoxelIndex;
 using tiny_lio_core::VoxelIndexHash;

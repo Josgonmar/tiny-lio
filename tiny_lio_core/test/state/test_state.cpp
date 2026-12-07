@@ -2,7 +2,7 @@
 
 #include <cstdlib>
 
-#include "tiny_lio_core/state.hpp"
+#include "tiny_lio_core/state/state.hpp"
 
 using tiny_lio_core::State;
 

@@ -14,7 +14,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <string>
 
-#include "tiny_lio_core/point_cloud.hpp"
+#include "tiny_lio_core/lidar/point_cloud.hpp"
 
 namespace tiny_lio_ros {
 

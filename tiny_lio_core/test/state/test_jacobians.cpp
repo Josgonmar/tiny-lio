@@ -4,8 +4,8 @@
 #include <cstdlib>
 #include <string>
 
-#include "tiny_lio_core/imu.hpp"
-#include "tiny_lio_core/state.hpp"
+#include "tiny_lio_core/state/imu.hpp"
+#include "tiny_lio_core/state/state.hpp"
 
 using tiny_lio_core::error_state_transition;
 using tiny_lio_core::ImuSample;

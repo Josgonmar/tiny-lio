@@ -4,7 +4,7 @@
 #include <cmath>
 #include <deque>
 
-#include "tiny_lio_core/deskew.hpp"
+#include "tiny_lio_core/lidar/deskew.hpp"
 
 using tiny_lio_core::deskew_point;
 using tiny_lio_core::deskew_pointcloud;

@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-#include "tiny_lio_core/pose.hpp"
+#include "tiny_lio_core/state/pose.hpp"
 
 using tiny_lio_core::interpolate_pose;
 using tiny_lio_core::Pose;

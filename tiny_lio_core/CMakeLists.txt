@@ -33,11 +33,11 @@ target_include_directories(manif_vendored SYSTEM INTERFACE
 target_link_libraries(manif_vendored INTERFACE Eigen3::Eigen)
 
 add_library(tiny_lio_core
-  src/state.cpp
-  src/imu.cpp
-  src/deskew.cpp
-  src/plane.cpp
-  src/point_covariance.cpp
+  src/state/state.cpp
+  src/state/imu.cpp
+  src/lidar/deskew.cpp
+  src/map/plane.cpp
+  src/lidar/point_covariance.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -56,27 +56,27 @@ install(TARGETS tiny_lio_core manif_vendored
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_state test/test_state.cpp)
+  ament_add_gtest(test_state test/state/test_state.cpp)
   target_link_libraries(test_state tiny_lio_core)
-  ament_add_gtest(test_imu test/test_imu.cpp)
+  ament_add_gtest(test_imu test/state/test_imu.cpp)
   target_link_libraries(test_imu tiny_lio_core)
-  ament_add_gtest(test_so3_utils test/test_so3_utils.cpp)
+  ament_add_gtest(test_so3_utils test/state/test_so3_utils.cpp)
   target_link_libraries(test_so3_utils tiny_lio_core)
-  ament_add_gtest(test_jacobians test/test_jacobians.cpp)
+  ament_add_gtest(test_jacobians test/state/test_jacobians.cpp)
   target_link_libraries(test_jacobians tiny_lio_core)
-  ament_add_gtest(test_covariance test/test_covariance.cpp)
+  ament_add_gtest(test_covariance test/state/test_covariance.cpp)
   target_link_libraries(test_covariance tiny_lio_core)
-  ament_add_gtest(test_imu_simulation test/test_imu_simulation.cpp)
+  ament_add_gtest(test_imu_simulation test/state/test_imu_simulation.cpp)
   target_link_libraries(test_imu_simulation tiny_lio_core)
-  ament_add_gtest(test_pose test/test_pose.cpp)
+  ament_add_gtest(test_pose test/state/test_pose.cpp)
   target_link_libraries(test_pose tiny_lio_core)
-  ament_add_gtest(test_deskew test/test_deskew.cpp)
+  ament_add_gtest(test_deskew test/lidar/test_deskew.cpp)
   target_link_libraries(test_deskew tiny_lio_core)
-  ament_add_gtest(test_voxel_index test/test_voxel_index.cpp)
+  ament_add_gtest(test_voxel_index test/map/test_voxel_index.cpp)
   target_link_libraries(test_voxel_index tiny_lio_core)
-  ament_add_gtest(test_plane test/test_plane.cpp)
+  ament_add_gtest(test_plane test/map/test_plane.cpp)
   target_link_libraries(test_plane tiny_lio_core)
-  ament_add_gtest(test_point_covariance test/test_point_covariance.cpp)
+  ament_add_gtest(test_point_covariance test/lidar/test_point_covariance.cpp)
   target_link_libraries(test_point_covariance tiny_lio_core)
 endif()
 

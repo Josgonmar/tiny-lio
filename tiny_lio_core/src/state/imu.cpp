@@ -1,6 +1,6 @@
-#include "tiny_lio_core/imu.hpp"
+#include "tiny_lio_core/state/imu.hpp"
 
-#include "tiny_lio_core/so3_utils.hpp"
+#include "tiny_lio_core/state/so3_utils.hpp"
 
 namespace tiny_lio_core {
 

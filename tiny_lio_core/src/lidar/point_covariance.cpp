@@ -1,4 +1,4 @@
-#include "tiny_lio_core/point_covariance.hpp"
+#include "tiny_lio_core/lidar/point_covariance.hpp"
 
 #include <cassert>
 

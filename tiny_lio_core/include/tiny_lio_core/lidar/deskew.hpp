@@ -3,8 +3,8 @@
 #include <cstddef>
 #include <deque>
 
-#include "tiny_lio_core/point_cloud.hpp"
-#include "tiny_lio_core/pose.hpp"
+#include "tiny_lio_core/lidar/point_cloud.hpp"
+#include "tiny_lio_core/state/pose.hpp"
 
 namespace tiny_lio_core {
 

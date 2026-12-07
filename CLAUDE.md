@@ -81,13 +81,21 @@ Before starting a step, confirm the previous one has been validated (test or exp
 ws/src/
 ├── tiny_lio_core/        # Pure C++ library: state, IMU, deskew, map, IEKF
 │   ├── include/tiny_lio_core/
-│   ├── src/
-│   └── test/        # GoogleTest, includes Jacobian verification
+│   │   ├── state/        # state, so3_utils, imu (propagation), pose (interpolation)
+│   │   ├── lidar/        # point_cloud, deskew, point_covariance (LiDAR ranging model)
+│   │   └── map/          # voxel_index, map_point, plane (+ octree and voxel map)
+│   ├── src/              # same subfolders as include/ (state/, lidar/, map/)
+│   └── test/             # same subfolders; GoogleTest, includes Jacobian verification
 └── tiny_lio_ros/         # ROS 2 node: subscriptions, publishers, tf2
     ├── launch/
     ├── config/
     └── src/
 ```
+
+Rule: a module's header, source and test live in the same subfolder (`include/tiny_lio_core/<group>/x.hpp`,
+`src/<group>/x.cpp`, `test/<group>/test_x.cpp`), and headers are included with the group in the path
+(`#include "tiny_lio_core/map/plane.hpp"`). Add the IEKF update under a new group (e.g. `filter/`) when
+step 6 starts.
 
 ## 7. Testing and validation
 
