@@ -37,6 +37,7 @@ add_library(tiny_lio_core
   src/imu.cpp
   src/deskew.cpp
   src/plane.cpp
+  src/point_covariance.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -75,6 +76,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_voxel_index tiny_lio_core)
   ament_add_gtest(test_plane test/test_plane.cpp)
   target_link_libraries(test_plane tiny_lio_core)
+  ament_add_gtest(test_point_covariance test/test_point_covariance.cpp)
+  target_link_libraries(test_point_covariance tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
