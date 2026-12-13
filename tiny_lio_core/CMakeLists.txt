@@ -39,6 +39,7 @@ add_library(tiny_lio_core
   src/map/plane.cpp
   src/map/octree.cpp
   src/map/voxel_map.cpp
+  src/map/point_plane_residual.cpp
   src/lidar/point_covariance.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
@@ -82,6 +83,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_octree tiny_lio_core)
   ament_add_gtest(test_voxel_map test/map/test_voxel_map.cpp)
   target_link_libraries(test_voxel_map tiny_lio_core)
+  ament_add_gtest(test_point_plane_residual test/map/test_point_plane_residual.cpp)
+  target_link_libraries(test_point_plane_residual tiny_lio_core)
   ament_add_gtest(test_point_covariance test/lidar/test_point_covariance.cpp)
   target_link_libraries(test_point_covariance tiny_lio_core)
 endif()
