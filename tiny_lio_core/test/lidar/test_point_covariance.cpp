@@ -6,8 +6,8 @@
 
 #include "tiny_lio_core/lidar/point_covariance.hpp"
 
-using tiny_lio_core::point_covariance;
-using tiny_lio_core::SensorSigmas;
+using tiny_lio_core::lidar::point_covariance;
+using tiny_lio_core::lidar::SensorSigmas;
 
 namespace {
 

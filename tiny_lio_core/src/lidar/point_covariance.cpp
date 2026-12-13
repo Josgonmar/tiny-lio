@@ -2,7 +2,7 @@
 
 #include <cassert>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::lidar {
 
 Eigen::Matrix3d point_covariance(const Eigen::Vector3d& p_L, const SensorSigmas& sigmas, const Eigen::Matrix3d& W_R_L)
 {
@@ -20,4 +20,4 @@ Eigen::Matrix3d point_covariance(const Eigen::Vector3d& p_L, const SensorSigmas&
     return range_variance_m2 * along_beam + bearing_variance_m2 * (Eigen::Matrix3d::Identity() - along_beam);
 }
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::lidar

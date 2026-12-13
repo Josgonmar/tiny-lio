@@ -2,7 +2,7 @@
 
 #include <Eigen/Eigen>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::state {
 namespace so3_utils {
 
 /**
@@ -33,4 +33,4 @@ inline Eigen::Matrix3d skew(const Eigen::Vector3d& v) noexcept
 }
 
 } // namespace so3_utils
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::state

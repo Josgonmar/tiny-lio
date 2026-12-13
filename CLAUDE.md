@@ -83,7 +83,7 @@ ws/src/
 │   ├── include/tiny_lio_core/
 │   │   ├── state/        # state, so3_utils, imu (propagation), pose (interpolation)
 │   │   ├── lidar/        # point_cloud, deskew, point_covariance (LiDAR ranging model)
-│   │   └── map/          # voxel_index, map_point, plane (+ octree and voxel map)
+│   │   └── map/          # voxel_index, map_point, plane, octree, voxel_map
 │   ├── src/              # same subfolders as include/ (state/, lidar/, map/)
 │   └── test/             # same subfolders; GoogleTest, includes Jacobian verification
 └── tiny_lio_ros/         # ROS 2 node: subscriptions, publishers, tf2

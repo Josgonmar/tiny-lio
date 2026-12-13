@@ -2,7 +2,7 @@
 
 #include <Eigen/Dense>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::lidar {
 
 // Standard deviations of the LiDAR ranging model (one return = a range and a beam direction).
 struct SensorSigmas
@@ -32,4 +32,4 @@ struct SensorSigmas
 // Returns the 3×3 symmetric positive semi-definite covariance [m²], in the world frame.
 Eigen::Matrix3d point_covariance(const Eigen::Vector3d& p_L, const SensorSigmas& sigmas, const Eigen::Matrix3d& W_R_L);
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::lidar

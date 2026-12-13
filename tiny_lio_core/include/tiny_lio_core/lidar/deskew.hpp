@@ -6,7 +6,7 @@
 #include "tiny_lio_core/lidar/point_cloud.hpp"
 #include "tiny_lio_core/state/pose.hpp"
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::lidar {
 
 // Moves ONE point from the LiDAR frame at the instant it was measured (t_i) to the LiDAR frame at
 // the reference time (t_ref):
@@ -19,7 +19,7 @@ namespace tiny_lio_core {
 // L_T_I        : IMU -> LiDAR extrinsics (inverse of the LiDAR mounting pose I_T_L), constant
 Eigen::Vector3d deskew_point(
         const Eigen::Vector3d&   skewed_point,
-        const Pose&              pose_t_i,
+        const state::Pose&       pose_t_i,
         const Eigen::Isometry3d& I_ref_T_W,
         const Eigen::Isometry3d& L_T_I);
 
@@ -41,9 +41,9 @@ struct DeskewResult
 // scans to avoid allocations. On success its start_time_sec is the time of the reference pose
 // actually used and all offsets are 0 (every point is now at that single instant).
 DeskewResult deskew_pointcloud(
-        const PointCloud&         input,
-        const std::deque<Pose>&   pose_buffer,
-        const Eigen::Isometry3d&  L_T_I,
-        PointCloud&               output);
+        const PointCloud&              input,
+        const std::deque<state::Pose>& pose_buffer,
+        const Eigen::Isometry3d&       L_T_I,
+        PointCloud&                    output);
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::lidar

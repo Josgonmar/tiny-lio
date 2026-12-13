@@ -5,7 +5,7 @@
 #include <Eigen/Dense>
 #include <optional>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::state {
 
 // Pose of the IMU in the world frame at one instant. Unlike State, it has no velocity, biases or
 // gravity: it is what the pose buffer stores and what the deskewing consumes.
@@ -58,4 +58,4 @@ inline Eigen::Isometry3d to_isometry(const Pose& pose)
     return W_T_I;
 }
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::state

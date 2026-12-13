@@ -6,13 +6,13 @@
 
 #include "tiny_lio_core/lidar/deskew.hpp"
 
-using tiny_lio_core::deskew_point;
-using tiny_lio_core::deskew_pointcloud;
-using tiny_lio_core::DeskewResult;
-using tiny_lio_core::Point3D;
-using tiny_lio_core::PointCloud;
-using tiny_lio_core::Pose;
-using tiny_lio_core::to_isometry;
+using tiny_lio_core::lidar::deskew_point;
+using tiny_lio_core::lidar::deskew_pointcloud;
+using tiny_lio_core::lidar::DeskewResult;
+using tiny_lio_core::lidar::Point3D;
+using tiny_lio_core::lidar::PointCloud;
+using tiny_lio_core::state::Pose;
+using tiny_lio_core::state::to_isometry;
 
 namespace {
 

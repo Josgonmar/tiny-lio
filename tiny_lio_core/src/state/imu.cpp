@@ -2,7 +2,7 @@
 
 #include "tiny_lio_core/state/so3_utils.hpp"
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::state {
 
 // Discrete mean propagation, with ω = ω_m − b_g and a_w = R_k (a_m − b_a) + g:
 //   R_{k+1} = R_k · Exp(ω Δt)
@@ -113,4 +113,4 @@ State::Cov propagate_covariance(
     return P;
 }
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::state

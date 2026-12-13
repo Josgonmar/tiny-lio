@@ -1,6 +1,6 @@
 #include "tiny_lio_core/state/state.hpp"
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::state {
 
 State State::boxplus(const State::Tangent& delta_x) const
 {
@@ -49,4 +49,4 @@ State::Tangent State::boxminus(const State& other) const
     return delta_x;
 }
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::state

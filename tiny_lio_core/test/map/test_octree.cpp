@@ -1,0 +1,440 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <vector>
+
+#include "tiny_lio_core/map/map_point.hpp"
+#include "tiny_lio_core/map/octree.hpp"
+#include "tiny_lio_core/map/plane.hpp"
+#include "tiny_lio_core/map/voxel_index.hpp"
+
+using tiny_lio_core::map::child_center;
+using tiny_lio_core::map::child_index;
+using tiny_lio_core::map::find_leaf;
+using tiny_lio_core::map::insert;
+using tiny_lio_core::map::kMinPointsForPlaneFit;
+using tiny_lio_core::map::kNumChildren;
+using tiny_lio_core::map::layer_side_m;
+using tiny_lio_core::map::MapPoint;
+using tiny_lio_core::map::OctoNode;
+using tiny_lio_core::map::OctoTreeParams;
+using tiny_lio_core::map::plane_covariance;
+using tiny_lio_core::map::plane_fit_params_for_layer;
+using tiny_lio_core::map::refit;
+using tiny_lio_core::map::VoxelIndex;
+using tiny_lio_core::map::voxel_center_world;
+
+namespace {
+
+constexpr double   kTol  = 1e-9;
+constexpr unsigned kSeed = 7; // fixed: the tests are deterministic
+
+constexpr double kPointSigmaM = 0.01; // 1 cm of noise per coordinate, the covariance given to every point
+
+// Points per surface. 2 × 400 stays below max_points_per_node (1000): all of them are inserted into the
+// root BEFORE it is split, and the cap would drop the excess.
+constexpr int kPointsPerSurface = 400;
+
+using Matrix6d = Eigen::Matrix<double, 6, 6>;
+
+MapPoint make_point(const Eigen::Vector3d& position)
+{
+    MapPoint point;
+    point.position   = position;
+    point.covariance = kPointSigmaM * kPointSigmaM * Eigen::Matrix3d::Identity();
+    return point;
+}
+
+// Root node of the voxel (0, 0, 0): the cube [0, 1)³, center (0.5, 0.5, 0.5).
+OctoNode make_root(const OctoTreeParams& params)
+{
+    return OctoNode(voxel_center_world(VoxelIndex{0, 0, 0}, params.voxel_size_m), 0);
+}
+
+// `count` random points of the patch  origin + a·u + b·v,  a, b uniform in [0, 1) (u, v: unit vectors
+// along the patch, so it is a 1 m × 1 m square) inserted into `root`. Noiseless: eigenvalue 0 is exactly 0.
+void insert_patch(
+        OctoNode&              root,
+        const OctoTreeParams&  params,
+        std::mt19937&          rng,
+        int                    count,
+        const Eigen::Vector3d& origin,
+        const Eigen::Vector3d& u,
+        const Eigen::Vector3d& v)
+{
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    for (int i = 0; i < count; ++i) {
+        const double a = uniform(rng);
+        const double b = uniform(rng);
+        insert(root, make_point(origin + a * u + b * v), params);
+    }
+}
+
+// The corner of a room inside the voxel: ground z = 0.2 (below the voxel center 0.5) and a wall x = 0.7
+// (above it). They share the octants with x ≥ 0.5 and z < 0.5 and cross each other at the line x = 0.7, z = 0.2.
+void insert_ground(OctoNode& root, const OctoTreeParams& params, std::mt19937& rng)
+{
+    insert_patch(root, params, rng, kPointsPerSurface, {0.0, 0.0, 0.2}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
+}
+void insert_wall(OctoNode& root, const OctoTreeParams& params, std::mt19937& rng)
+{
+    insert_patch(root, params, rng, kPointsPerSurface, {0.7, 0.0, 0.0}, Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitZ());
+}
+
+// A point on the ground far from the wall (alone in its octant) and one on the wall far from the ground.
+const Eigen::Vector3d kGroundPoint(0.2, 0.2, 0.2);
+const Eigen::Vector3d kWallPoint(0.7, 0.8, 0.8);
+
+void collect_leaves(const OctoNode& node, std::vector<const OctoNode*>& leaves)
+{
+    if (node.is_leaf()) {
+        leaves.push_back(&node);
+        return;
+    }
+    for (const auto& child : node.children) {
+        if (child)
+            collect_leaves(*child, leaves);
+    }
+}
+
+std::size_t count_points(const OctoNode& root)
+{
+    std::vector<const OctoNode*> leaves;
+    collect_leaves(root, leaves);
+    std::size_t total = 0;
+    for (const OctoNode* leaf : leaves) total += leaf->points.size();
+    return total;
+}
+
+bool is_symmetric_psd(const Matrix6d& matrix)
+{
+    const double scale = std::max(matrix.cwiseAbs().maxCoeff(), 1e-300);
+    if ((matrix - matrix.transpose()).cwiseAbs().maxCoeff() > 1e-9 * scale)
+        return false;
+    const Eigen::SelfAdjointEigenSolver<Matrix6d> solver(matrix);
+    return solver.eigenvalues().minCoeff() >= -1e-9 * scale;
+}
+
+// Properties that must hold for any tree after refit(), whatever the points were:
+//   - an internal node keeps nothing but its children (no points, no plane);
+//   - children are placed and numbered as child_center / layer + 1 say;
+//   - every point of a leaf is inside the cube of its leaf;
+//   - a leaf with a plane has a symmetric PSD covariance;
+//   - a leaf with enough points that is not a plane can only be there because it cannot split any more.
+void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
+{
+    const double half_side_m = 0.5 * layer_side_m(params.voxel_size_m, node.layer);
+
+    if (node.is_leaf()) {
+        EXPECT_LE(node.points.size(), params.max_points_per_node);
+        for (const MapPoint& point : node.points) {
+            EXPECT_LE((point.position - node.center_W).cwiseAbs().maxCoeff(), half_side_m + kTol);
+        }
+        if (node.plane.is_plane) {
+            EXPECT_TRUE(is_symmetric_psd(node.plane_covariance));
+        }
+        if (node.points.size() >= kMinPointsForPlaneFit && !node.plane.is_plane) {
+            EXPECT_EQ(node.layer, params.max_layer);
+        }
+        EXPECT_FALSE(node.needs_refit);
+        return;
+    }
+
+    EXPECT_TRUE(node.points.empty());
+    EXPECT_EQ(node.points.capacity(), 0u); // the buffer was really released
+    EXPECT_FALSE(node.plane.is_plane);
+    for (int i = 0; i < kNumChildren; ++i) {
+        const auto& child = node.children[static_cast<std::size_t>(i)];
+        if (!child)
+            continue;
+        EXPECT_EQ(child->layer, node.layer + 1);
+        EXPECT_LT((child->center_W - child_center(node.center_W, node.layer, i, params)).norm(), kTol);
+        expect_tree_invariants(*child, params);
+    }
+}
+
+} // namespace
+
+// The index is 4 [x ≥ cx] + 2 [y ≥ cy] + [z ≥ cz]. Eight points, one per octant of the cube centered at
+// (1, 2, 3), each 0.1 m away from the center on every axis, checked against the table written out by
+// hand. A point exactly on a dividing plane belongs to the UPPER half (>=, as the lower face of a voxel
+// belongs to that voxel in VoxelIndex): at the center itself all three bits are set.
+TEST(OctoTreeTest, ChildIndexFollowsTheBitConvention)
+{
+    const Eigen::Vector3d center(1.0, 2.0, 3.0);
+    constexpr double      d = 0.1;
+
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(-d, -d, -d)), 0);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(-d, -d, +d)), 1);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(-d, +d, -d)), 2);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(-d, +d, +d)), 3);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(+d, -d, -d)), 4);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(+d, -d, +d)), 5);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(+d, +d, -d)), 6);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(+d, +d, +d)), 7);
+
+    EXPECT_EQ(child_index(center, center), 7);
+    EXPECT_EQ(child_index(center, center + Eigen::Vector3d(0.0, -d, -d)), 4); // x on the plane: upper
+}
+
+// The child center is a quarter of the PARENT side away on each axis (half of the child side), with +
+// where the bit of the index is set. Hand-computed for the parent (1, 2, 3), side 1 (layer 0) and side
+// 0.5 (layer 1); and for all 8 children, consistency with child_index (the center of child i is
+// routed to i) and with the tiling (neighbouring children are half a parent side apart).
+TEST(OctoTreeTest, ChildCenterIsAQuarterOfTheParentSideAway)
+{
+    const OctoTreeParams  params; // voxel_size_m = 1
+    const Eigen::Vector3d parent(1.0, 2.0, 3.0);
+
+    EXPECT_LT((child_center(parent, 0, 0, params) - Eigen::Vector3d(0.75, 1.75, 2.75)).norm(), kTol);
+    EXPECT_LT((child_center(parent, 0, 7, params) - Eigen::Vector3d(1.25, 2.25, 3.25)).norm(), kTol);
+    EXPECT_LT((child_center(parent, 0, 5, params) - Eigen::Vector3d(1.25, 1.75, 3.25)).norm(), kTol);
+    EXPECT_LT((child_center(parent, 1, 2, params) - Eigen::Vector3d(0.875, 2.125, 2.875)).norm(), kTol);
+
+    for (int i = 0; i < kNumChildren; ++i) {
+        const Eigen::Vector3d center_i = child_center(parent, 0, i, params);
+        EXPECT_EQ(child_index(parent, center_i), i);
+    }
+    // children 0 and 4 differ only in the x bit: their centers are half a parent side apart along x
+    EXPECT_NEAR(child_center(parent, 0, 4, params).x() - child_center(parent, 0, 0, params).x(), 0.5, kTol);
+    EXPECT_NEAR(child_center(parent, 0, 2, params).y() - child_center(parent, 0, 0, params).y(), 0.5, kTol);
+    EXPECT_NEAR(child_center(parent, 0, 1, params).z() - child_center(parent, 0, 0, params).z(), 0.5, kTol);
+}
+
+// The side halves per layer, and so the L²/12 in-plane threshold falls by 4 per layer; the normal
+// threshold (sensor noise) does not depend on the layer. Hand-computed: 0.1 · 1² / 12 at layer 0,
+// 0.1 · (1/8)² / 12 at layer 3.
+TEST(OctoTreeTest, ThresholdsScaleWithTheLayer)
+{
+    OctoTreeParams params;
+    params.voxel_size_m           = 1.0;
+    params.in_plane_fraction      = 0.1;
+    params.max_normal_variance_m2 = 0.01;
+
+    EXPECT_DOUBLE_EQ(layer_side_m(1.0, 0), 1.0);
+    EXPECT_DOUBLE_EQ(layer_side_m(1.0, 3), 0.125);
+    EXPECT_DOUBLE_EQ(layer_side_m(0.5, 2), 0.125);
+
+    const auto layer0 = plane_fit_params_for_layer(params, 0);
+    const auto layer3 = plane_fit_params_for_layer(params, 3);
+    EXPECT_NEAR(layer0.min_in_plane_variance_m2, 0.1 / 12.0, 1e-15);
+    EXPECT_NEAR(layer3.min_in_plane_variance_m2, 0.1 / 12.0 / 64.0, 1e-15);
+    EXPECT_DOUBLE_EQ(layer0.max_normal_variance_m2, 0.01);
+    EXPECT_DOUBLE_EQ(layer3.max_normal_variance_m2, 0.01);
+}
+
+// One surface in the voxel: the root stays a single leaf and becomes a plane. insert() must not fit
+// anything by itself (that is refit's job, once per batch). After refit: normal along z, center at the
+// height of the surface, and the stored covariance is exactly what plane_covariance gives (and is
+// symmetric PSD).
+TEST(OctoTreeTest, OnePlanarSurfaceStaysOneLeaf)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    insert_patch(root, params, rng, 300, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
+    EXPECT_TRUE(root.is_leaf());
+    EXPECT_TRUE(root.needs_refit);
+    EXPECT_FALSE(root.plane.is_plane); // inserted, not fitted yet
+
+    refit(root, params);
+
+    ASSERT_TRUE(root.is_leaf());
+    EXPECT_FALSE(root.needs_refit);
+    EXPECT_EQ(root.points.size(), 300u);
+    ASSERT_TRUE(root.plane.is_plane);
+    EXPECT_NEAR(std::abs(root.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    EXPECT_NEAR(root.plane.center.z(), 0.3, kTol);
+
+    const Matrix6d expected = plane_covariance(root.plane, root.points);
+    EXPECT_LT((root.plane_covariance - expected).cwiseAbs().maxCoeff(), kTol);
+    EXPECT_TRUE(is_symmetric_psd(root.plane_covariance));
+    EXPECT_GT(root.plane_covariance.cwiseAbs().maxCoeff(), 0.0); // not left at zero
+}
+
+// With fewer than kMinPointsForPlaneFit points nothing can be said: the leaf waits (no split, no plane).
+// With the next batch it gets fitted.
+TEST(OctoTreeTest, TooFewPointsWaitForTheNextBatch)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    insert_patch(
+            root, params, rng, static_cast<int>(kMinPointsForPlaneFit) - 1, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(),
+            Eigen::Vector3d::UnitY());
+    refit(root, params);
+    EXPECT_TRUE(root.is_leaf());
+    EXPECT_FALSE(root.plane.is_plane);
+
+    insert_patch(root, params, rng, 100, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
+    refit(root, params);
+    EXPECT_TRUE(root.is_leaf());
+    EXPECT_TRUE(root.plane.is_plane);
+}
+
+// Two surfaces (ground and wall) in the voxel: the root cannot be a plane, so it splits, and the
+// children split further around the line where the surfaces meet. The result must (1) keep every
+// point, (2) be a consistent tree, and (3) in the octants where only one surface lives, have a plane leaf
+// with the right normal: z for the ground, x for the wall.
+TEST(OctoTreeTest, TwoSurfacesSplitTheRoot)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    insert_ground(root, params, rng);
+    insert_wall(root, params, rng);
+    refit(root, params);
+
+    EXPECT_FALSE(root.is_leaf());
+    EXPECT_EQ(count_points(root), 2u * kPointsPerSurface);
+    expect_tree_invariants(root, params);
+
+    const OctoNode* ground = find_leaf(root, kGroundPoint);
+    ASSERT_NE(ground, nullptr);
+    ASSERT_TRUE(ground->plane.is_plane);
+    EXPECT_NEAR(std::abs(ground->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+
+    const OctoNode* wall = find_leaf(root, kWallPoint);
+    ASSERT_NE(wall, nullptr);
+    ASSERT_TRUE(wall->plane.is_plane);
+    EXPECT_NEAR(std::abs(wall->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitX())), 1.0, kTol);
+}
+
+// The failure that motivated "split on refit": the ground arrives first and the root is a plane. A later
+// scan adds the wall to the same voxel. The refit now says "not a plane", so the root must split and
+// keep the points it already had (PV-LIO frees them here), not stay as a leaf with mixed points that
+// is never usable again.
+TEST(OctoTreeTest, APlanarLeafSplitsWhenAnotherSurfaceArrivesLater)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    insert_ground(root, params, rng);
+    refit(root, params);
+    ASSERT_TRUE(root.is_leaf());
+    ASSERT_TRUE(root.plane.is_plane);
+
+    insert_wall(root, params, rng);
+    refit(root, params);
+
+    EXPECT_FALSE(root.is_leaf());
+    EXPECT_EQ(count_points(root), 2u * kPointsPerSurface);
+    expect_tree_invariants(root, params);
+
+    // the ground points of the first scan are still there, in a leaf that fits a horizontal plane
+    const OctoNode* ground = find_leaf(root, kGroundPoint);
+    ASSERT_NE(ground, nullptr);
+    ASSERT_TRUE(ground->plane.is_plane);
+    EXPECT_NEAR(std::abs(ground->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    EXPECT_NEAR(ground->plane.center.z(), 0.2, kTol);
+}
+
+// max_points_per_node bounds a leaf: the extra points are dropped, and the ones kept are the first ones.
+TEST(OctoTreeTest, AFullLeafDropsTheExtraPoints)
+{
+    OctoTreeParams params;
+    params.max_points_per_node = 50;
+    OctoNode root              = make_root(params);
+
+    for (int i = 0; i < 100; ++i) insert(root, make_point({0.1 + 0.001 * i, 0.2, 0.3}), params);
+
+    ASSERT_EQ(root.points.size(), 50u);
+    EXPECT_NEAR(root.points.front().position.x(), 0.1, kTol);
+    EXPECT_NEAR(root.points.back().position.x(), 0.1 + 0.001 * 49, kTol);
+}
+
+// max_layer limits the depth. With 0 the root can never split: two surfaces leave it as a leaf that is
+// not a plane. With 1 it splits once and its children are leaves, even if some are not planes.
+TEST(OctoTreeTest, MaxLayerLimitsTheSplit)
+{
+    {
+        OctoTreeParams params;
+        params.max_layer = 0;
+        OctoNode     root = make_root(params);
+        std::mt19937 rng(kSeed);
+        insert_ground(root, params, rng);
+        insert_wall(root, params, rng);
+        refit(root, params);
+
+        EXPECT_TRUE(root.is_leaf());
+        EXPECT_FALSE(root.plane.is_plane);
+        EXPECT_EQ(root.points.size(), 2u * kPointsPerSurface);
+        expect_tree_invariants(root, params);
+    }
+    {
+        OctoTreeParams params;
+        params.max_layer = 1;
+        OctoNode     root = make_root(params);
+        std::mt19937 rng(kSeed);
+        insert_ground(root, params, rng);
+        insert_wall(root, params, rng);
+        refit(root, params);
+
+        EXPECT_FALSE(root.is_leaf());
+        std::vector<const OctoNode*> leaves;
+        collect_leaves(root, leaves);
+        for (const OctoNode* leaf : leaves) EXPECT_EQ(leaf->layer, 1);
+        EXPECT_EQ(count_points(root), 2u * kPointsPerSurface);
+        expect_tree_invariants(root, params);
+    }
+}
+
+// refit() works only on the leaves that received points: a point inserted in the ground octant marks that
+// leaf, and only that one; refit clears the mark.
+TEST(OctoTreeTest, OnlyLeavesThatReceivedPointsAreMarkedForRefit)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    insert_ground(root, params, rng);
+    insert_wall(root, params, rng);
+    refit(root, params);
+
+    insert(root, make_point(kGroundPoint), params);
+
+    const OctoNode* ground = find_leaf(root, kGroundPoint);
+    const OctoNode* wall   = find_leaf(root, kWallPoint);
+    ASSERT_NE(ground, nullptr);
+    ASSERT_NE(wall, nullptr);
+    EXPECT_TRUE(ground->needs_refit);
+    EXPECT_FALSE(wall->needs_refit);
+
+    refit(root, params);
+    EXPECT_FALSE(find_leaf(root, kGroundPoint)->needs_refit);
+    EXPECT_TRUE(find_leaf(root, kGroundPoint)->plane.is_plane);
+}
+
+// A solid blob (random points filling the voxel) has no planar structure at the coarse layers: the tree
+// must split down, keep all the points, and stay consistent. (Not about the particular shape: it is a
+// check of the invariants on a messy tree.)
+TEST(OctoTreeTest, InvariantsHoldForASolidBlob)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    constexpr int                          kNumPoints = 600;
+    for (int i = 0; i < kNumPoints; ++i)
+        insert(root, make_point({uniform(rng), uniform(rng), uniform(rng)}), params);
+    refit(root, params);
+
+    EXPECT_FALSE(root.is_leaf());
+    EXPECT_EQ(count_points(root), static_cast<std::size_t>(kNumPoints));
+    expect_tree_invariants(root, params);
+}
+
+// A second voxel_index helper used by the octree: the center of voxel (i, j, k) is (index + 1/2)·size.
+TEST(OctoTreeTest, VoxelCenterIsInsideItsVoxel)
+{
+    const Eigen::Vector3d center = voxel_center_world(VoxelIndex{-3, 0, 5}, 0.5);
+    EXPECT_LT((center - Eigen::Vector3d(-1.25, 0.25, 2.75)).norm(), kTol);
+    EXPECT_EQ(tiny_lio_core::map::world_to_voxel_index(center, 0.5), (VoxelIndex{-3, 0, 5}));
+}

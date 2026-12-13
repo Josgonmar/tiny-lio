@@ -23,12 +23,12 @@
 #include "tiny_lio_core/state/imu.hpp"
 #include "tiny_lio_core/state/state.hpp"
 
-using tiny_lio_core::ImuSample;
-using tiny_lio_core::NoiseCov;
-using tiny_lio_core::NoiseIdx;
-using tiny_lio_core::propagate;
-using tiny_lio_core::propagate_covariance;
-using tiny_lio_core::State;
+using tiny_lio_core::state::ImuSample;
+using tiny_lio_core::state::NoiseCov;
+using tiny_lio_core::state::NoiseIdx;
+using tiny_lio_core::state::propagate;
+using tiny_lio_core::state::propagate_covariance;
+using tiny_lio_core::state::State;
 
 namespace {
 

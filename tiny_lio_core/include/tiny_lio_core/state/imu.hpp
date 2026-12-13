@@ -2,7 +2,7 @@
 
 #include "tiny_lio_core/state/state.hpp"
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::state {
 
 // IMU noise vector n = (n_g, n_a, n_bg, n_ba): gyro noise, accel noise, gyro-bias random walk,
 // accel-bias random walk. Each one is a 3-vector, so n has 12 components.
@@ -72,4 +72,4 @@ State::Cov propagate_covariance(
         // Length of the step [s].
         double dt_secs);
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::state

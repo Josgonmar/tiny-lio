@@ -70,7 +70,7 @@ class TinyLioNode : public rclcpp::Node
     // TODO: map update (incremental)
 
     void publish_odometry(const rclcpp::Time& stamp);
-    void publish_cloud(const tiny_lio_core::PointCloud& cloud, const rclcpp::Time& stamp);
+    void publish_cloud(const tiny_lio_core::lidar::PointCloud& cloud, const rclcpp::Time& stamp);
 
     Params params_;
 
@@ -83,7 +83,7 @@ class TinyLioNode : public rclcpp::Node
 
     std::mutex                                   buffer_mutex_;
     std::deque<sensor_msgs::msg::Imu::SharedPtr> imu_buffer_;
-    std::deque<tiny_lio_core::PointCloud>        lidar_buffer_;
+    std::deque<tiny_lio_core::lidar::PointCloud>        lidar_buffer_;
     std::deque<double>                           lidar_time_buffer_;
 
     nav_msgs::msg::Path path_;

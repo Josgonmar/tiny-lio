@@ -7,12 +7,12 @@
 #include "tiny_lio_core/map/map_point.hpp"
 #include "tiny_lio_core/map/plane.hpp"
 
-using tiny_lio_core::fit_plane;
-using tiny_lio_core::kMinPointsForPlaneFit;
-using tiny_lio_core::MapPoint;
-using tiny_lio_core::Plane;
-using tiny_lio_core::PlaneFitParams;
-using tiny_lio_core::signed_distance_to_plane;
+using tiny_lio_core::map::fit_plane;
+using tiny_lio_core::map::kMinPointsForPlaneFit;
+using tiny_lio_core::map::MapPoint;
+using tiny_lio_core::map::Plane;
+using tiny_lio_core::map::PlaneFitParams;
+using tiny_lio_core::map::signed_distance_to_plane;
 
 namespace {
 
@@ -272,8 +272,10 @@ TEST(SignedDistanceTest, DistanceToAHorizontalPlane)
 // Points on a LINE (with a little noise in the two perpendicular directions) are not a plane, even
 // though the variance along "the normal" is tiny: the normal of a line is any perpendicular
 // direction. Both small eigenvalues are ~sigma² (the noise), the third is L²/12 (the line).
-//   - normal condition only (min_in_plane = 0, like PV-LIO's check): accepted as a plane (wrong);
-//   - with the in-plane requirement: rejected, but the decomposition is still returned.
+//   - normal condition only (like PV-LIO's check) would accept it (wrong). Here it is also rejected with
+//     min_in_plane = 0, by the eigenvalue-gap condition (λ_1 − λ_0 ≈ 0 for a line, below kMinEigenGapM2):
+//     the gap is a second safety net, while min_in_plane is still needed for strips (next test);
+//   - with the in-plane requirement: rejected too, and the decomposition is still returned.
 TEST(FitPlaneTest, PointsOnALineAreNotAPlane)
 {
     constexpr int    kNumPoints    = 500;
@@ -292,9 +294,11 @@ TEST(FitPlaneTest, PointsOnALineAreNotAPlane)
     for (int i = 0; i < kNumPoints; ++i)
         points.push_back(make_point(along(rng) * direction + Eigen::Vector3d(noise(rng), noise(rng), noise(rng))));
 
-    const std::optional<Plane> old_check = fit_plane(points, PlaneFitParams{kMaxNormalM2, 0.0});
-    ASSERT_TRUE(old_check.has_value());
-    EXPECT_TRUE(old_check->is_plane) << "without the in-plane condition a line passes as a plane";
+    const std::optional<Plane> normal_only = fit_plane(points, PlaneFitParams{kMaxNormalM2, 0.0});
+    ASSERT_TRUE(normal_only.has_value());
+    EXPECT_LT(normal_only->eigenvalues(0), kMaxNormalM2); // the normal condition alone holds...
+    EXPECT_LT(normal_only->eigenvalues(1) - normal_only->eigenvalues(0), tiny_lio_core::map::kMinEigenGapM2);
+    EXPECT_FALSE(normal_only->is_plane) << "...but the gap between the two small eigenvalues rejects the line";
 
     const std::optional<Plane> plane = fit_plane(points, PlaneFitParams{kMaxNormalM2, kMinInPlaneM2});
     ASSERT_TRUE(plane.has_value());
@@ -302,6 +306,39 @@ TEST(FitPlaneTest, PointsOnALineAreNotAPlane)
     EXPECT_LT(plane->eigenvalues(0), kMaxNormalM2);  // still "thin" along the normal...
     EXPECT_LT(plane->eigenvalues(1), kMinInPlaneM2); // ...but no spread in the second direction
     EXPECT_NEAR(plane->eigenvalues(2), kLineLengthM * kLineLengthM / 12.0, 0.2 * kLineLengthM * kLineLengthM / 12.0);
+}
+
+// A thin box (uniform points) whose extent along the normal is not much smaller than its in-plane extent
+// is not a plane even if BOTH threshold parameters are satisfied: the gap λ_1 − λ_0 must be at least
+// kMinEigenGapM2, because that gap is what the covariance of the normal divides by.
+// Box: 1 m long in x, 1.5 cm thick in z (the normal), 3 cm or 6 cm wide in y.
+// Hand-computed variances (width²/12):  normal 1.5 cm -> 1.9e-5,  in-plane 3 cm -> 7.5e-5  => gap 5.6e-5 < 1e-4
+// (rejected);  in-plane 6 cm -> 3e-4  => gap 2.8e-4 ≥ 1e-4 (accepted). The two parameters are far from active.
+TEST(FitPlaneTest, GapBelowTheFloorIsNotAPlane)
+{
+    constexpr double kNormalWidthM = 0.015;
+    constexpr double kMaxNormalM2  = 1e-2;
+    constexpr double kMinInPlaneM2 = 1e-6;
+
+    auto box = [&](double in_plane_width_m) {
+        std::mt19937                           rng(kSeed);
+        std::uniform_real_distribution<double> wide(-0.5 * 1.0, 0.5 * 1.0); // long in x: λ_2 is not involved
+        std::uniform_real_distribution<double> narrow(-0.5 * in_plane_width_m, 0.5 * in_plane_width_m);
+        std::uniform_real_distribution<double> thin(-0.5 * kNormalWidthM, 0.5 * kNormalWidthM);
+        std::vector<MapPoint>                  points;
+        for (int i = 0; i < 4000; ++i) points.push_back(make_point(wide(rng), narrow(rng), thin(rng)));
+        return points;
+    };
+
+    const std::optional<Plane> too_thick = fit_plane(box(0.03), PlaneFitParams{kMaxNormalM2, kMinInPlaneM2});
+    const std::optional<Plane> fine      = fit_plane(box(0.06), PlaneFitParams{kMaxNormalM2, kMinInPlaneM2});
+    ASSERT_TRUE(too_thick.has_value());
+    ASSERT_TRUE(fine.has_value());
+
+    EXPECT_LT(too_thick->eigenvalues(0), kMaxNormalM2);
+    EXPECT_GE(too_thick->eigenvalues(1), kMinInPlaneM2);
+    EXPECT_FALSE(too_thick->is_plane); // only the gap rejects it
+    EXPECT_TRUE(fine->is_plane);
 }
 
 // A thin strip is a plane only if it is wide enough: strip width w has in-plane variance w²/12 in
@@ -337,8 +374,8 @@ TEST(FitPlaneTest, NarrowStripNeedsEnoughWidth)
 
 namespace {
 
-using tiny_lio_core::kMinEigenGapM2;
-using tiny_lio_core::plane_covariance;
+using tiny_lio_core::map::kMinEigenGapM2;
+using tiny_lio_core::map::plane_covariance;
 
 using Matrix6d = Eigen::Matrix<double, 6, 6>;
 using Vector6d = Eigen::Matrix<double, 6, 1>;

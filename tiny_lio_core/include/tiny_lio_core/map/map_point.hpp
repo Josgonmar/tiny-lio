@@ -2,7 +2,7 @@
 
 #include <Eigen/Dense>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::map {
 
 // One LiDAR point as stored in the map: its position AND its uncertainty, both in the WORLD frame.
 // (Not to be confused with Point3D, a raw return in the LiDAR frame at the instant it was measured.)
@@ -15,4 +15,4 @@ struct MapPoint
     Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero(); // Σ_p: covariance of p_W [m²], symmetric PSD; from point_covariance()
 };
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::map

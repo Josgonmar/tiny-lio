@@ -7,7 +7,7 @@
 
 #include "tiny_lio_core/map/map_point.hpp"
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::map {
 
 // Fewer points than this cannot say anything about planarity: 3 non-collinear points always lie
 // on a plane exactly (lambda_min = 0), whatever the real surface is. Same order as PV-LIO's
@@ -18,9 +18,9 @@ constexpr std::size_t kMinPointsForPlaneFit = 5;
 // normal has 1/(λ_m − λ_0) in it: if the points are as thin along an in-plane direction as along the
 // normal (e.g. points on a line, λ_0 ≈ λ_1 ≈ 0) the normal is ill-defined and that term explodes. With
 // the floor the result stays finite, but large, so the plane gets a low weight downstream.
-// 1e-4 m² (= (1 cm)²) is the smallest in-plane variance we accept as a plane, so the floor does not
-// change a well-conditioned plane (gap ≥ that, with λ_0 ≈ 0); it only bites when the gap is smaller.
-// PV-LIO has no floor at all.
+// 1e-4 m² (= (1 cm)²). fit_plane also requires λ_1 − λ_0 ≥ this value for is_plane, so the floor never
+// changes the covariance of an accepted plane; it only keeps plane_covariance finite when it is called
+// on a fit that is not a plane. PV-LIO has no floor at all.
 constexpr double kMinEigenGapM2 = 1e-4;
 
 // Best-fit (least squares) plane of a set of points, expressed in the frame of the points (the
@@ -48,9 +48,12 @@ struct Plane
     bool is_plane = false; // see PlaneFitParams
 };
 
-// When do the fitted points count as a plane. Both conditions must hold:
+// When do the fitted points count as a plane. All conditions must hold:
 //   eigenvalues(0) <  max_normal_variance_m2     thin enough along the normal
 //   eigenvalues(1) >= min_in_plane_variance_m2   wide enough in BOTH in-plane directions
+//   eigenvalues(1) − eigenvalues(0) >= kMinEigenGapM2   the normal is well separated from the in-plane
+//                                                       directions (not a parameter: it is the floor that
+//                                                       plane_covariance divides by)
 //
 // The second condition rejects points on a line: there lambda_mid ≈ lambda_min ≈ 0, so the first
 // condition alone holds, but the "normal" is any direction perpendicular to the line (meaningless).
@@ -115,4 +118,4 @@ inline double signed_distance_to_plane(const Plane& plane, const Eigen::Vector3d
 // world (it correlates all the points and belongs to the IEKF update, step 6).
 Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const std::vector<MapPoint>& points);
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::map

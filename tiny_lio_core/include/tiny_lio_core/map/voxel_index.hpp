@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::map {
 
 // Integer coordinates of a voxel of the (infinite, regular) grid. Voxel (i, j, k) with edge
 // `voxel_size_m` covers [i·s, (i+1)·s) × [j·s, (j+1)·s) × [k·s, (k+1)·s): the lower face belongs to
@@ -47,4 +47,15 @@ inline VoxelIndex world_to_voxel_index(const Eigen::Vector3d& point_world, doubl
     return index;
 }
 
-} // namespace tiny_lio_core
+// Center of the voxel `index` [m]: (index + 1/2) · voxel_size. Inverse of world_to_voxel_index for the
+// center: world_to_voxel_index(voxel_center_world(i, s), s) == i.
+inline Eigen::Vector3d voxel_center_world(const VoxelIndex& index, double voxel_size_m)
+{
+    constexpr double kHalfVoxel = 0.5; // the center is half a voxel from the lower face
+    return Eigen::Vector3d(
+            (static_cast<double>(index.x) + kHalfVoxel) * voxel_size_m,
+            (static_cast<double>(index.y) + kHalfVoxel) * voxel_size_m,
+            (static_cast<double>(index.z) + kHalfVoxel) * voxel_size_m);
+}
+
+} // namespace tiny_lio_core::map

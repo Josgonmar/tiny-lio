@@ -4,9 +4,9 @@
 
 #include "tiny_lio_core/map/voxel_index.hpp"
 
-using tiny_lio_core::VoxelIndex;
-using tiny_lio_core::VoxelIndexHash;
-using tiny_lio_core::world_to_voxel_index;
+using tiny_lio_core::map::VoxelIndex;
+using tiny_lio_core::map::VoxelIndexHash;
+using tiny_lio_core::map::world_to_voxel_index;
 
 namespace {
 

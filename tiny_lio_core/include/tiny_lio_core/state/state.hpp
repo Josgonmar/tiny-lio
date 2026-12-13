@@ -4,7 +4,7 @@
 
 #include <Eigen/Dense>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::state {
 
 /**
  * Filter state x ∈ M = SO(3) × R^3 × R^3 × R^3 × R^3 × R^3   (nominal state)
@@ -59,4 +59,4 @@ struct State
     Tangent boxminus(const State& other) const;
 };
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::state

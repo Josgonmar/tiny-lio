@@ -3,7 +3,7 @@
 #include <Eigen/Dense>
 #include <vector>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::lidar {
 
 // One LiDAR return. No ROS types here: the conversion from/to PointCloud2 (including the vendor
 // time format, which must be turned into seconds) lives in tiny_lio_ros.
@@ -24,4 +24,4 @@ struct PointCloud
     double start_time_sec = 0.0; // timestamp of the point with offset 0 [s] (a double: a float cannot hold a Unix time)
 };
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::lidar

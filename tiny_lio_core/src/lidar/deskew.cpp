@@ -3,20 +3,20 @@
 #include <algorithm>
 #include <optional>
 
-namespace tiny_lio_core {
+namespace tiny_lio_core::lidar {
 
 namespace {
 
 struct PoseLookup
 {
-    Pose pose;
+    state::Pose pose;
     bool clamped; // the requested time was outside the buffer
 };
 
 // IMU pose at `time_sec`, interpolated from the two buffered poses around it. A time outside the
 // buffer is clamped to its first/last pose. Returns nullopt if the buffer has fewer than two poses
 // (or two poses with the same timestamp, which breaks the precondition).
-std::optional<PoseLookup> pose_at(const std::deque<Pose>& pose_buffer, double time_sec)
+std::optional<PoseLookup> pose_at(const std::deque<state::Pose>& pose_buffer, double time_sec)
 {
     if (pose_buffer.size() < 2)
         return std::nullopt;
@@ -29,13 +29,13 @@ std::optional<PoseLookup> pose_at(const std::deque<Pose>& pose_buffer, double ti
     // First pose with time >= query. It always exists because query <= last_time_sec.
     auto upper = std::lower_bound(
             pose_buffer.begin(), pose_buffer.end(), query_time_sec,
-            [](const Pose& pose, double time) { return pose.time_sec < time; });
+            [](const state::Pose& pose, double time) { return pose.time_sec < time; });
 
     // query == first pose time: there is no pose before it, so bracket with (first, second) at s = 0.
     if (upper == pose_buffer.begin())
         ++upper;
 
-    const std::optional<Pose> pose = interpolate_pose(*(upper - 1), *upper, query_time_sec);
+    const std::optional<state::Pose> pose = state::interpolate_pose(*(upper - 1), *upper, query_time_sec);
     if (!pose)
         return std::nullopt;
 
@@ -46,11 +46,11 @@ std::optional<PoseLookup> pose_at(const std::deque<Pose>& pose_buffer, double ti
 
 Eigen::Vector3d deskew_point(
         const Eigen::Vector3d&   skewed_point,
-        const Pose&              pose_t_i,
+        const state::Pose&       pose_t_i,
         const Eigen::Isometry3d& I_ref_T_W,
         const Eigen::Isometry3d& L_T_I)
 {
-    const Eigen::Isometry3d W_T_I_i = to_isometry(pose_t_i);
+    const Eigen::Isometry3d W_T_I_i = state::to_isometry(pose_t_i);
     const Eigen::Isometry3d I_T_L   = L_T_I.inverse(); // cheap for a rigid transform: Rᵀ, −Rᵀt
 
     // Isometry3d * Vector3d applies rotation AND translation to a 3D point: no homogeneous vector needed.
@@ -58,10 +58,10 @@ Eigen::Vector3d deskew_point(
 }
 
 DeskewResult deskew_pointcloud(
-        const PointCloud&         input,
-        const std::deque<Pose>&   pose_buffer,
-        const Eigen::Isometry3d&  L_T_I,
-        PointCloud&               output)
+        const PointCloud&              input,
+        const std::deque<state::Pose>& pose_buffer,
+        const Eigen::Isometry3d&       L_T_I,
+        PointCloud&                    output)
 {
     DeskewResult result;
 
@@ -84,7 +84,7 @@ DeskewResult deskew_pointcloud(
     }
 
     // Once per scan: the part of the chain that does not depend on the point.
-    const Eigen::Isometry3d I_ref_T_W = to_isometry(reference->pose).inverse();
+    const Eigen::Isometry3d I_ref_T_W = state::to_isometry(reference->pose).inverse();
 
     output.points.resize(input.points.size());
     output.start_time_sec = reference->pose.time_sec;
@@ -113,4 +113,4 @@ DeskewResult deskew_pointcloud(
     return result;
 }
 
-} // namespace tiny_lio_core
+} // namespace tiny_lio_core::lidar

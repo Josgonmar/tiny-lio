@@ -4,7 +4,7 @@
 
 #include "tiny_lio_core/state/so3_utils.hpp"
 
-using tiny_lio_core::so3_utils::skew;
+using tiny_lio_core::state::so3_utils::skew;
 
 namespace {
 

@@ -4,8 +4,8 @@
 
 #include "tiny_lio_core/state/pose.hpp"
 
-using tiny_lio_core::interpolate_pose;
-using tiny_lio_core::Pose;
+using tiny_lio_core::state::interpolate_pose;
+using tiny_lio_core::state::Pose;
 
 namespace {
 

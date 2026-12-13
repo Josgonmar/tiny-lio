@@ -7,12 +7,12 @@
 #include "tiny_lio_core/state/imu.hpp"
 #include "tiny_lio_core/state/state.hpp"
 
-using tiny_lio_core::error_state_transition;
-using tiny_lio_core::ImuSample;
-using tiny_lio_core::noise_jacobian;
-using tiny_lio_core::NoiseJacobian;
-using tiny_lio_core::propagate;
-using tiny_lio_core::State;
+using tiny_lio_core::state::error_state_transition;
+using tiny_lio_core::state::ImuSample;
+using tiny_lio_core::state::noise_jacobian;
+using tiny_lio_core::state::NoiseJacobian;
+using tiny_lio_core::state::propagate;
+using tiny_lio_core::state::State;
 
 namespace {
 
@@ -121,7 +121,7 @@ TEST_F(JacobianTest, ErrorStateTransitionMatchesFiniteDifferences)
 // unchanged (the mean of a random walk does not move), so they are checked structurally below.
 TEST_F(JacobianTest, NoiseJacobianMeasurementColumnsMatchFiniteDifferences)
 {
-    constexpr int kMeasurementNoiseDim = tiny_lio_core::NoiseIdx::NBG; // n_g and n_a: 6 columns
+    constexpr int kMeasurementNoiseDim = tiny_lio_core::state::NoiseIdx::NBG; // n_g and n_a: 6 columns
     // Relative to entries of size ~1. The first-order model neglects O(Δt) effects (for example
     // the ½Δt² position response), ~5e-4 here. A wrong sign or a missing block is >= ~1.
     constexpr double kNoiseTol = 1e-2;
@@ -169,12 +169,14 @@ TEST_F(JacobianTest, NoiseJacobianHasExpectedBiasBlocksAndSparsity)
     EXPECT_EQ(position_rows_max, 0.0);
     EXPECT_EQ(gravity_rows_max, 0.0);
 
-    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BG, tiny_lio_core::NoiseIdx::NBG)), Eigen::Matrix3d::Identity());
-    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BA, tiny_lio_core::NoiseIdx::NBA)), Eigen::Matrix3d::Identity());
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BG, tiny_lio_core::state::NoiseIdx::NBG)),
+              Eigen::Matrix3d::Identity());
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BA, tiny_lio_core::state::NoiseIdx::NBA)),
+              Eigen::Matrix3d::Identity());
 
     // Each bias noise drives only its own row block.
-    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BG, tiny_lio_core::NoiseIdx::NBA)), Eigen::Matrix3d::Zero());
-    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BA, tiny_lio_core::NoiseIdx::NBG)), Eigen::Matrix3d::Zero());
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BG, tiny_lio_core::state::NoiseIdx::NBA)), Eigen::Matrix3d::Zero());
+    EXPECT_EQ((noise_jac.block<3, 3>(State::Idx::BA, tiny_lio_core::state::NoiseIdx::NBG)), Eigen::Matrix3d::Zero());
 }
 
 // The analytic F_d is only first order in Δt, so its error must shrink like Δt²: halving Δt
