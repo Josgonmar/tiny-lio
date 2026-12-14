@@ -28,6 +28,11 @@ public:
     // points of a leaf) is paid per leaf and per batch, not per point.
     void insert_batch(const std::vector<MapPoint>& points);
 
+    // Root node (layer 0) of the voxel that contains `point_world` [m], or nullptr if no point of the map
+    // ever fell in that voxel. The whole octree of the voxel hangs from it (for the correspondence search,
+    // which visits several leaves of the same voxel). Same pointer lifetime as find_leaf.
+    const OctoNode* find_root(const Eigen::Vector3d& point_world) const;
+
     // Leaf of the map that contains `point_world` [m] (voxel lookup + octree descent), or nullptr if
     // that region has no node: no point of the map ever fell in that voxel / octant. The leaf may or may
     // not be a plane (check leaf->plane.is_plane). The pointer stays valid while the map lives, except

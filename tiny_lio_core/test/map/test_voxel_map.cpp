@@ -184,3 +184,27 @@ TEST(VoxelMapTest, ExistingVoxelsDoNotMoveWhenTheMapGrows)
     EXPECT_EQ(map.find_leaf({0.5, 0.5, 0.2}), before);
     EXPECT_EQ(before->points.size(), num_points_before);
 }
+
+// find_root gives the layer-0 node of the voxel of the point (even when that node has split and is
+// internal), the same node for every point of the voxel, and nullptr for a voxel with no points.
+// find_leaf must agree with it: it is the descent of that same root.
+TEST(VoxelMapTest, FindRootReturnsTheVoxelRootOrNullptr)
+{
+    VoxelMap map{OctoTreeParams{}};
+    EXPECT_EQ(map.find_root({0.5, 0.5, 0.5}), nullptr);
+
+    std::mt19937 rng(kSeed);
+    map.insert_batch(make_patch(rng, 50, {0.0, 0.0, 0.0}, Eigen::Vector3d::UnitX(), 1.0, Eigen::Vector3d::UnitY(), 1.0));
+    map.insert_batch(make_patch(rng, 50, {0.0, 0.0, 0.0}, Eigen::Vector3d::UnitX(), 1.0, Eigen::Vector3d::UnitZ(), 1.0));
+
+    const OctoNode* root = map.find_root({0.2, 0.3, 0.4});
+    ASSERT_NE(root, nullptr);
+    EXPECT_EQ(root->layer, 0);
+    EXPECT_LT((root->center_W - Eigen::Vector3d(0.5, 0.5, 0.5)).norm(), kTol);
+    EXPECT_EQ(map.find_root({0.9, 0.8, 0.7}), root); // same voxel, same node
+    EXPECT_FALSE(root->is_leaf());                   // floor + wall: it split, and it is still the root
+
+    EXPECT_EQ(map.find_root({1.5, 0.5, 0.5}), nullptr);      // neighbouring voxel, no points
+    EXPECT_EQ(map.find_root({-0.5, 0.5, 0.5}), nullptr);     // negative side: floor, not truncation
+    EXPECT_NE(map.find_leaf({0.2, 0.3, 0.4}), root);         // a leaf, not the root
+}
