@@ -9,6 +9,7 @@
 #include "tiny_lio_core/map/octree.hpp"
 #include "tiny_lio_core/map/point_plane_gates.hpp"
 #include "tiny_lio_core/map/point_plane_residual.hpp"
+#include "tiny_lio_core/map/voxel_index.hpp"
 #include "tiny_lio_core/map/voxel_map.hpp"
 
 using tiny_lio_core::map::Correspondence;
@@ -19,6 +20,8 @@ using tiny_lio_core::map::OctoNode;
 using tiny_lio_core::map::OctoTreeParams;
 using tiny_lio_core::map::point_plane_residual;
 using tiny_lio_core::map::PointPlaneResidual;
+using tiny_lio_core::map::neighbour_voxel_index;
+using tiny_lio_core::map::VoxelIndex;
 using tiny_lio_core::map::VoxelMap;
 
 namespace {
@@ -339,4 +342,141 @@ TEST(CorrespondenceTest, SearchDoesNotChangeTheMap)
     EXPECT_DOUBLE_EQ(first->residual.value_m, again->residual.value_m);
     EXPECT_DOUBLE_EQ(first->residual.variance_m2, again->residual.variance_m2);
     EXPECT_DOUBLE_EQ(first->score, again->score);
+}
+
+// ---- Fallback to the neighbouring voxel (step 5d) ----
+
+namespace {
+
+// Vertical wall (normal x) at x = x_m over y ∈ [y0, y0 + size_y) × z ∈ [z0, z0 + size_z).
+std::vector<MapPoint> vertical_wall(
+        std::mt19937& rng, int count, double x_m, double y0, double size_y, double z0, double size_z)
+{
+    return make_patch(rng, count, Eigen::Vector3d(x_m, y0, z0), Eigen::Vector3d::UnitY(), size_y,
+                      Eigen::Vector3d::UnitZ(), size_z);
+}
+
+} // namespace
+
+// What it checks: the point is near the +x face of its voxel, nothing in that voxel explains it, and the wall
+// that does is in the voxel across the face. Voxel (0,0,0) holds only a floor at z = 0.1 (40 cm below the
+// query: rejected by the distance gate), voxel (1,0,0) holds a wall at x = 1.01. The query
+// (0.99, 0.5, 0.5) is 2 cm from the wall: outer on x only (steps (+1, 0, 0)), so the neighbour is exactly (1,0,0).
+TEST(CorrespondenceFallbackTest, FindsThePlaneOfTheNeighbouringVoxel)
+{
+    std::mt19937          rng(kSeed);
+    std::vector<MapPoint> points;
+    append(points, horizontal_patch(rng, 200, 0.1, 0.0, 1.0, 0.0, 1.0));     // voxel (0,0,0): useless floor
+    append(points, vertical_wall(rng, 200, 1.01, 0.0, 1.0, 0.0, 1.0));       // voxel (1,0,0): the wall
+
+    VoxelMap map{OctoTreeParams{}};
+    map.insert_batch(points);
+
+    const std::optional<Correspondence> match = find_correspondence(map, query_at({0.99, 0.5, 0.5}), GateParams{});
+    ASSERT_TRUE(match.has_value());
+    EXPECT_NEAR(std::abs(match->plane_normal.x()), 1.0, 1e-6);
+    EXPECT_NEAR(match->plane_center.x(), 1.01, kTol);
+    EXPECT_NEAR(std::abs(match->residual.value_m), 0.02, kTol);
+}
+
+// What it checks: the own voxel does not exist at all (empty), the point is near the face of an occupied one:
+// still found. (PV-LIO does not try in this case; we do, on purpose.)
+TEST(CorrespondenceFallbackTest, WorksWhenTheOwnVoxelIsEmpty)
+{
+    std::mt19937 rng(kSeed);
+    VoxelMap     map{OctoTreeParams{}};
+    map.insert_batch(vertical_wall(rng, 200, 1.01, 0.0, 1.0, 0.0, 1.0)); // only voxel (1,0,0)
+    ASSERT_EQ(map.num_voxels(), 1u);
+
+    EXPECT_TRUE(find_correspondence(map, query_at({0.99, 0.5, 0.5}), GateParams{}).has_value());
+}
+
+// What it checks: the fallback runs ONLY when the own voxel gave nothing. The own voxel holds a floor at
+// z = 0.48 that matches (r = 2 cm); the neighbour holds a wall that would match BETTER (r = 2 mm: the query
+// (0.999, 0.5, 0.5) is next to the wall at x = 1.001; only x is outer, so the neighbour is exactly (1,0,0)).
+// The floor must win anyway. The test asserts the premise first (the wall alone does give a better match).
+TEST(CorrespondenceFallbackTest, IsNotUsedWhenTheOwnVoxelMatches)
+{
+    std::mt19937          rng(kSeed);
+    std::vector<MapPoint> floor_points = horizontal_patch(rng, 200, 0.48, 0.0, 1.0, 0.0, 1.0);
+    std::vector<MapPoint> wall_points  = vertical_wall(rng, 200, 1.001, 0.0, 1.0, 0.0, 1.0);
+
+    const MapPoint query = query_at({0.999, 0.5, 0.5});
+
+    VoxelMap wall_only{OctoTreeParams{}};
+    wall_only.insert_batch(wall_points);
+    const std::optional<Correspondence> wall_match = find_correspondence(wall_only, query, GateParams{});
+    ASSERT_TRUE(wall_match.has_value()); // premise: the neighbour alone would match
+
+    VoxelMap both{OctoTreeParams{}};
+    both.insert_batch(floor_points);
+    both.insert_batch(wall_points);
+    const std::optional<Correspondence> match = find_correspondence(both, query, GateParams{});
+    ASSERT_TRUE(match.has_value());
+    EXPECT_NEAR(match->plane_center.z(), 0.48, kTol); // the floor of the own voxel
+    EXPECT_LT(match->score, wall_match->score);       // and it is the worse of the two: no comparison was made
+}
+
+// What it checks: a point in the middle band of its voxel does not try any neighbour. The wall in voxel (1,0,0)
+// would be accepted by the gates if it were searched (the distance gate is opened to 1000σ for that), but the
+// query (0.6, 0.5, 0.5) is in the middle of its (empty) voxel on every axis: no fallback, no match.
+TEST(CorrespondenceFallbackTest, IsNotTriedFromTheMiddleOfTheVoxel)
+{
+    std::mt19937 rng(kSeed);
+    VoxelMap     map{OctoTreeParams{}};
+    map.insert_batch(vertical_wall(rng, 200, 1.01, 0.0, 1.0, 0.0, 1.0));
+
+    GateParams open_gate;
+    open_gate.distance_gate_sigmas = 1000.0;
+
+    const MapPoint query = query_at({0.6, 0.5, 0.5});
+    ASSERT_FALSE(neighbour_voxel_index(query.position, 1.0).has_value()); // premise
+
+    EXPECT_FALSE(find_correspondence(map, query, open_gate).has_value());
+    // The same wall is found from an outer point (x = 0.99), so the gate setting is not what rejected it.
+    EXPECT_TRUE(find_correspondence(map, query_at({0.99, 0.5, 0.5}), open_gate).has_value());
+}
+
+// What it checks: only the COMBINED neighbour is tried (PV-LIO). The query (0.99, 0.5, 0.01) is outer on x (+1)
+// and on z (−1): the voxel tried is (1, 0, −1). A wall in the face neighbour (1,0,0) that would match is NOT
+// found (documents the known limitation: if the fallback is extended to the face neighbours, this test changes
+// to expect a match), and a wall in the diagonal voxel is.
+TEST(CorrespondenceFallbackTest, TriesOnlyTheCombinedNeighbour)
+{
+    std::mt19937 rng(kSeed);
+
+    VoxelMap face_neighbour_map{OctoTreeParams{}};
+    face_neighbour_map.insert_batch(vertical_wall(rng, 200, 1.01, 0.0, 1.0, 0.0, 1.0)); // voxel (1,0,0)
+
+    VoxelMap diagonal_map{OctoTreeParams{}};
+    diagonal_map.insert_batch(vertical_wall(rng, 200, 1.01, 0.0, 1.0, -1.0, 1.0)); // voxel (1,0,−1)
+
+    const MapPoint query = query_at({0.99, 0.5, 0.01});
+    const std::optional<VoxelIndex> expected = neighbour_voxel_index(query.position, 1.0);
+    ASSERT_TRUE(expected.has_value());
+    ASSERT_EQ(*expected, (VoxelIndex{1, 0, -1})); // premise
+
+    EXPECT_FALSE(find_correspondence(face_neighbour_map, query, GateParams{}).has_value());
+
+    const std::optional<Correspondence> match = find_correspondence(diagonal_map, query, GateParams{});
+    ASSERT_TRUE(match.has_value());
+    EXPECT_NEAR(match->plane_center.z(), -0.5, 0.1); // the wall of voxel z = −1 (center of its random points)
+}
+
+// What it checks: the voxel size comes from the map, in meters (a hard-coded 1 m would look in the wrong
+// place). Voxels of 0.5 m: the query (0.495, 0.25, 0.25) is in voxel (0,0,0), 5 mm
+// from its +x face, and the wall at x = 0.505 is in voxel (1,0,0).
+TEST(CorrespondenceFallbackTest, UsesTheVoxelSizeOfTheMap)
+{
+    OctoTreeParams params;
+    params.voxel_size_m = 0.5;
+
+    std::mt19937 rng(kSeed);
+    VoxelMap     map{params};
+    map.insert_batch(vertical_wall(rng, 200, 0.505, 0.0, 0.5, 0.0, 0.5));
+    ASSERT_EQ(map.num_voxels(), 1u);
+
+    const std::optional<Correspondence> match = find_correspondence(map, query_at({0.495, 0.25, 0.25}), GateParams{});
+    ASSERT_TRUE(match.has_value());
+    EXPECT_NEAR(match->plane_center.x(), 0.505, kTol);
 }

@@ -44,7 +44,12 @@ struct Correspondence
 // Pure and read-only: it does not modify the map or keep any state, so several points can be searched in
 // parallel (all callers only read the map; do not insert while searching).
 //
-// Not done here (step 5d): trying the neighbouring voxel when this one gives no match.
+// Fallback (PV-LIO), only when the steps above found no match: if the point is in the outer band of its voxel
+// on some axis (neighbour_voxel_index), the same search is run on ONE neighbouring voxel, the one obtained by
+// moving the voxel index by the steps of all the outer axes together: the voxel diagonally across an edge or
+// corner, not the neighbours across a single face (a known limitation of PV-LIO, kept for now). It is also tried
+// when the point's own voxel is empty (PV-LIO does not). A match found in the own voxel is never compared
+// with the neighbour's: the fallback does not run.
 std::optional<Correspondence> find_correspondence(
         const VoxelMap&   map,
         const MapPoint&   point,

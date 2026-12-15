@@ -6,6 +6,7 @@
 #include "tiny_lio_core/map/octree.hpp"
 #include "tiny_lio_core/map/point_plane_gates.hpp"
 #include "tiny_lio_core/map/point_plane_residual.hpp"
+#include "tiny_lio_core/map/voxel_index.hpp"
 
 namespace tiny_lio_core::map {
 
@@ -64,10 +65,26 @@ std::optional<Correspondence> find_correspondence(
         const GateParams& params) noexcept
 {
     std::optional<Correspondence> best;
+    const double                  voxel_size_m = map.params().voxel_size_m;
 
     const OctoNode* root = map.find_root(point.position);
     if (root != nullptr)
         search_node(*root, point, params, best);
+
+    // Fallback (PV-LIO): only if the point's own voxel gave nothing, and only if the point is close to a face
+    // of its voxel. The plane that explains it may have been fitted on the other side of that face. ONE
+    // neighbour (the steps of the three axes combined), see neighbour_voxel_index. The same search_node is
+    // reused with the same `best`. Unlike PV-LIO, it is also tried when the own voxel does not exist (a point
+    // next to an occupied voxel, in an empty one, is exactly the case this is for).
+    if (!best) {
+        const std::optional<VoxelIndex> neighbour = neighbour_voxel_index(point.position, voxel_size_m);
+        if (neighbour) {
+            // The center of a voxel is inside it, so looking it up by its center finds that voxel.
+            const OctoNode* neighbour_root = map.find_root(voxel_center_world(*neighbour, voxel_size_m));
+            if (neighbour_root != nullptr)
+                search_node(*neighbour_root, point, params, best);
+        }
+    }
 
     return best;
 }
