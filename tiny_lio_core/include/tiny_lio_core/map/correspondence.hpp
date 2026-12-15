@@ -4,8 +4,7 @@
 #include <optional>
 
 #include "tiny_lio_core/map/map_point.hpp"
-#include "tiny_lio_core/map/point_plane_gates.hpp"
-#include "tiny_lio_core/map/point_plane_residual.hpp"
+#include "tiny_lio_core/map/point_plane.hpp"
 #include "tiny_lio_core/map/voxel_map.hpp"
 
 namespace tiny_lio_core::map {

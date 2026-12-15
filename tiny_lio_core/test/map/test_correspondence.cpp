@@ -7,8 +7,7 @@
 #include "tiny_lio_core/map/correspondence.hpp"
 #include "tiny_lio_core/map/map_point.hpp"
 #include "tiny_lio_core/map/octree.hpp"
-#include "tiny_lio_core/map/point_plane_gates.hpp"
-#include "tiny_lio_core/map/point_plane_residual.hpp"
+#include "tiny_lio_core/map/point_plane.hpp"
 #include "tiny_lio_core/map/voxel_index.hpp"
 #include "tiny_lio_core/map/voxel_map.hpp"
 
