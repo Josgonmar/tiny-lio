@@ -42,6 +42,7 @@ add_library(tiny_lio_core
   src/map/point_plane.cpp
   src/map/correspondence.cpp
   src/lidar/point_covariance.cpp
+  src/filter/measurement_model.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -90,6 +91,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_correspondence tiny_lio_core)
   ament_add_gtest(test_point_covariance test/lidar/test_point_covariance.cpp)
   target_link_libraries(test_point_covariance tiny_lio_core)
+  ament_add_gtest(test_measurement_model test/filter/test_measurement_model.cpp)
+  target_link_libraries(test_measurement_model tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
