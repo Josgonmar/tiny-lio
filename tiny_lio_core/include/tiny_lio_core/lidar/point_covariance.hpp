@@ -27,7 +27,7 @@ struct SensorSigmas
 // sigmas  : noise of the sensor, see SensorSigmas
 // W_R_L   : rotation LiDAR -> world [-]. Only the rotation is needed (a translation does not
 //           change a covariance); the translation and the pose uncertainty are NOT included here:
-//           they couple the point with the filter state and belong to the IEKF update (step 6).
+//           they couple the point with the filter state and belong to the IEKF update.
 //
 // Returns the 3×3 symmetric positive semi-definite covariance [m²], in the world frame.
 Eigen::Matrix3d point_covariance(const Eigen::Vector3d& p_L, const SensorSigmas& sigmas, const Eigen::Matrix3d& W_R_L);

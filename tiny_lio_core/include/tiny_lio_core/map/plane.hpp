@@ -115,7 +115,7 @@ inline double signed_distance_to_plane(const Plane& plane, const Eigen::Vector3d
 // Symmetric and positive semi-definite. Σ_nn has rank 2, not 3 (n cannot change its length: δn ⟂ n),
 // so it is singular by construction. The sign of Σ_nc follows the sign of n = eigenvectors.col(0): if you
 // flip n you must flip Σ_nc too. Not included: the uncertainty of the pose that placed the points in the
-// world (it correlates all the points and belongs to the IEKF update, step 6).
+// world (it correlates all the points and belongs to the IEKF update).
 Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const std::vector<MapPoint>& points);
 
 } // namespace tiny_lio_core::map

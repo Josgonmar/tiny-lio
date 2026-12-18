@@ -9,18 +9,19 @@
 
 namespace tiny_lio_core::map {
 
-// One accepted match (point, plane of the map): what the IEKF update (step 6) needs of it. Copies of the
+// One accepted match (point, plane of the map): what the IEKF update needs of it. Copies of the
 // plane data, not a pointer into the tree: it stays valid after the map changes (insert_batch).
 //
 // Work in progress (step 5e): fields are added here as the filter needs them. The query point itself is not
 // stored: the caller has it (and its LiDAR-frame version, which the filter's Jacobian needs).
 struct Correspondence
 {
-    Eigen::Vector3d    plane_normal = Eigen::Vector3d::UnitZ(); // n: unit normal of the matched plane (sign arbitrary, see Plane)
-    Eigen::Vector3d    plane_center = Eigen::Vector3d::Zero();  // c: centroid of the plane [m], world frame
-    PointPlaneResidual residual;                                // r [m] and σ² [m²] of this match
-    int                layer = 0;                               // octree layer of the matched leaf (0 = whole voxel)
-    double             score = 0.0;                             // log-likelihood used to choose between candidates (see below)
+    Eigen::Vector3d plane_normal
+            = Eigen::Vector3d::UnitZ(); // n: unit normal of the matched plane (sign arbitrary, see Plane)
+    Eigen::Vector3d    plane_center = Eigen::Vector3d::Zero(); // c: centroid of the plane [m], world frame
+    PointPlaneResidual residual;                               // r [m] and σ² [m²] of this match
+    int                layer = 0;                              // octree layer of the matched leaf (0 = whole voxel)
+    double             score = 0.0; // log-likelihood used to choose between candidates (see below)
 };
 
 // Finds the plane of the map that best explains the world-frame point `point` (p_W [m], Σ_p [m²]), or

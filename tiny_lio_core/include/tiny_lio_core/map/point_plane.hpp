@@ -10,8 +10,8 @@ namespace tiny_lio_core::map {
 // Signed point-to-plane distance of one LiDAR point and its variance.
 struct PointPlaneResidual
 {
-    double value_m      = 0.0; // r = nᵀ (p_W − c) [m]; the sign follows the sign of n (arbitrary, see Plane)
-    double variance_m2  = 0.0; // σ² = Var(r) [m²], ≥ 0; the measurement noise of this correspondence
+    double value_m     = 0.0; // r = nᵀ (p_W − c) [m]; the sign follows the sign of n (arbitrary, see Plane)
+    double variance_m2 = 0.0; // σ² = Var(r) [m²], ≥ 0; the measurement noise of this correspondence
 };
 
 // Residual of the point `point` (world frame) with respect to `plane` (world frame), and its variance
@@ -46,7 +46,7 @@ struct PointPlaneResidual
 // σ² silently off.
 //
 // Not included: the uncertainty of the pose that placed the point in the world frame. It correlates all
-// the points of the scan and belongs to the IEKF update (step 6); here the pose is treated as exact.
+// the points of the scan and belongs to the IEKF update; here the pose is treated as exact.
 PointPlaneResidual point_plane_residual(
         const Plane&                       plane,
         const Eigen::Matrix<double, 6, 6>& plane_cov,
@@ -90,9 +90,9 @@ struct GateParams
 //
 // Pure geometry: it never modifies anything and does not know about the octree or the filter.
 bool passes_gates(
-        const Plane&               plane,
-        const MapPoint&            point,
-        const PointPlaneResidual&  residual,
-        const GateParams&          params) noexcept;
+        const Plane&              plane,
+        const MapPoint&           point,
+        const PointPlaneResidual& residual,
+        const GateParams&         params) noexcept;
 
 } // namespace tiny_lio_core::map

@@ -43,6 +43,9 @@ add_library(tiny_lio_core
   src/map/correspondence.cpp
   src/lidar/point_covariance.cpp
   src/filter/measurement_model.cpp
+  src/filter/measurement_accumulator.cpp
+  src/filter/prior_jacobian.cpp
+  src/filter/gauss_newton_step.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -93,6 +96,12 @@ if(BUILD_TESTING)
   target_link_libraries(test_point_covariance tiny_lio_core)
   ament_add_gtest(test_measurement_model test/filter/test_measurement_model.cpp)
   target_link_libraries(test_measurement_model tiny_lio_core)
+  ament_add_gtest(test_measurement_accumulator test/filter/test_measurement_accumulator.cpp)
+  target_link_libraries(test_measurement_accumulator tiny_lio_core)
+  ament_add_gtest(test_prior_jacobian test/filter/test_prior_jacobian.cpp)
+  target_link_libraries(test_prior_jacobian tiny_lio_core)
+  ament_add_gtest(test_gauss_newton_step test/filter/test_gauss_newton_step.cpp)
+  target_link_libraries(test_gauss_newton_step tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
