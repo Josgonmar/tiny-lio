@@ -83,8 +83,11 @@ ws/src/
 │   ├── include/tiny_lio_core/
 │   │   ├── state/        # state, so3_utils, imu (propagation), pose (interpolation)
 │   │   ├── lidar/        # point_cloud, deskew, point_covariance (LiDAR ranging model)
-│   │   └── map/          # voxel_index, map_point, plane, octree, voxel_map
-│   ├── src/              # same subfolders as include/ (state/, lidar/, map/)
+│   │   ├── map/          # voxel_index, map_point, plane, octree, voxel_map,
+│   │   │                 # point_plane (residual + gates), correspondence (plane search)
+│   │   └── filter/       # measurement_model, measurement_accumulator, prior_jacobian, gauss_newton_step,
+│   │                     # scan_linearization, iekf_update (IEKF update + posterior covariance)
+│   ├── src/              # same subfolders as include/ (state/, lidar/, map/, filter/)
 │   └── test/             # same subfolders; GoogleTest, includes Jacobian verification
 └── tiny_lio_ros/         # ROS 2 node: subscriptions, publishers, tf2
     ├── launch/
@@ -94,8 +97,7 @@ ws/src/
 
 Rule: a module's header, source and test live in the same subfolder (`include/tiny_lio_core/<group>/x.hpp`,
 `src/<group>/x.cpp`, `test/<group>/test_x.cpp`), and headers are included with the group in the path
-(`#include "tiny_lio_core/map/plane.hpp"`). Add the IEKF update under a new group (e.g. `filter/`) when
-step 6 starts.
+(`#include "tiny_lio_core/map/plane.hpp"`). The IEKF update lives in the `filter/` group.
 
 ## 7. Testing and validation
 

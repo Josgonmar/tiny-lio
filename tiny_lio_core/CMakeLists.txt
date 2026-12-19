@@ -46,6 +46,8 @@ add_library(tiny_lio_core
   src/filter/measurement_accumulator.cpp
   src/filter/prior_jacobian.cpp
   src/filter/gauss_newton_step.cpp
+  src/filter/scan_linearization.cpp
+  src/filter/iekf_update.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -102,6 +104,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_prior_jacobian tiny_lio_core)
   ament_add_gtest(test_gauss_newton_step test/filter/test_gauss_newton_step.cpp)
   target_link_libraries(test_gauss_newton_step tiny_lio_core)
+  ament_add_gtest(test_scan_linearization test/filter/test_scan_linearization.cpp)
+  target_link_libraries(test_scan_linearization tiny_lio_core)
+  ament_add_gtest(test_iekf_update test/filter/test_iekf_update.cpp)
+  target_link_libraries(test_iekf_update tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
