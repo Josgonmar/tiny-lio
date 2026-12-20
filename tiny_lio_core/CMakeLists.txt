@@ -35,6 +35,8 @@ target_link_libraries(manif_vendored INTERFACE Eigen3::Eigen)
 add_library(tiny_lio_core
   src/state/state.cpp
   src/state/imu.cpp
+  src/state/propagate_to_time.cpp
+  src/state/static_init.cpp
   src/lidar/deskew.cpp
   src/map/plane.cpp
   src/map/octree.cpp
@@ -48,6 +50,8 @@ add_library(tiny_lio_core
   src/filter/gauss_newton_step.cpp
   src/filter/scan_linearization.cpp
   src/filter/iekf_update.cpp
+  src/filter/scan_to_map_points.cpp
+  src/filter/lio_pipeline.cpp
 )
 target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -70,8 +74,6 @@ if(BUILD_TESTING)
   target_link_libraries(test_state tiny_lio_core)
   ament_add_gtest(test_imu test/state/test_imu.cpp)
   target_link_libraries(test_imu tiny_lio_core)
-  ament_add_gtest(test_so3_utils test/state/test_so3_utils.cpp)
-  target_link_libraries(test_so3_utils tiny_lio_core)
   ament_add_gtest(test_jacobians test/state/test_jacobians.cpp)
   target_link_libraries(test_jacobians tiny_lio_core)
   ament_add_gtest(test_covariance test/state/test_covariance.cpp)
@@ -80,6 +82,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_imu_simulation tiny_lio_core)
   ament_add_gtest(test_pose test/state/test_pose.cpp)
   target_link_libraries(test_pose tiny_lio_core)
+  ament_add_gtest(test_propagate_to_time test/state/test_propagate_to_time.cpp)
+  target_link_libraries(test_propagate_to_time tiny_lio_core)
+  ament_add_gtest(test_static_init test/state/test_static_init.cpp)
+  target_link_libraries(test_static_init tiny_lio_core)
   ament_add_gtest(test_deskew test/lidar/test_deskew.cpp)
   target_link_libraries(test_deskew tiny_lio_core)
   ament_add_gtest(test_voxel_index test/map/test_voxel_index.cpp)
@@ -108,6 +114,12 @@ if(BUILD_TESTING)
   target_link_libraries(test_scan_linearization tiny_lio_core)
   ament_add_gtest(test_iekf_update test/filter/test_iekf_update.cpp)
   target_link_libraries(test_iekf_update tiny_lio_core)
+  ament_add_gtest(test_scan_to_map_points test/filter/test_scan_to_map_points.cpp)
+  target_link_libraries(test_scan_to_map_points tiny_lio_core)
+  ament_add_gtest(test_lio_pipeline test/filter/test_lio_pipeline.cpp)
+  target_link_libraries(test_lio_pipeline tiny_lio_core)
+  ament_add_gtest(test_lio_pipeline_motion test/filter/test_lio_pipeline_motion.cpp)
+  target_link_libraries(test_lio_pipeline_motion tiny_lio_core)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)

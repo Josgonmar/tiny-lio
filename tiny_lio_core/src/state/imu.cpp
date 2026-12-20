@@ -1,6 +1,5 @@
 #include "tiny_lio_core/state/imu.hpp"
 
-#include "tiny_lio_core/state/so3_utils.hpp"
 
 namespace tiny_lio_core::state {
 
@@ -51,14 +50,14 @@ State::Cov error_state_transition(const State& state, const ImuSample& imu_sampl
     State::Cov F = State::Cov::Zero();
 
     // δθ_dot = −[ω̂]× δθ − δb_g            (rotation error turns with the body; bias error drives it)
-    F.block<3, 3>(State::Idx::R, State::Idx::R)  = -so3_utils::skew(omega_corrected);
+    F.block<3, 3>(State::Idx::R, State::Idx::R)  = -manif::skew(omega_corrected);
     F.block<3, 3>(State::Idx::R, State::Idx::BG) = -identity_3x3;
 
     // δp_dot = δv
     F.block<3, 3>(State::Idx::P, State::Idx::V) = identity_3x3;
 
     // δv_dot = −R̂[a]× δθ − R̂ δb_a + δg   (a tilted measurement, accel bias error, gravity error)
-    F.block<3, 3>(State::Idx::V, State::Idx::R)  = -rotation_matrix * so3_utils::skew(accel_corrected);
+    F.block<3, 3>(State::Idx::V, State::Idx::R)  = -rotation_matrix * manif::skew(accel_corrected);
     F.block<3, 3>(State::Idx::V, State::Idx::BA) = -rotation_matrix;
     F.block<3, 3>(State::Idx::V, State::Idx::G)  = identity_3x3;
 

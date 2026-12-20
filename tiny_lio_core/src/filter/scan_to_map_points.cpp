@@ -1,0 +1,47 @@
+#include "tiny_lio_core/filter/scan_to_map_points.hpp"
+
+#include "tiny_lio_core/filter/measurement_model.hpp"
+#include "tiny_lio_core/lidar/point_covariance.hpp"
+
+namespace tiny_lio_core::filter {
+
+void scan_to_map_points(
+        const state::State&                state,
+        const Eigen::Matrix<double, 6, 6>& pose_covariance,
+        const Eigen::Isometry3d&           I_T_L,
+        const lidar::PointCloud&           scan,
+        const LinearizationParams&         params,
+        std::vector<map::MapPoint>&        out)
+{
+    out.clear();
+    out.reserve(scan.points.size());
+
+    const Eigen::Matrix3d R     = state.R.rotation();  // IMU -> world
+    const Eigen::Matrix3d W_R_L = R * I_T_L.linear();  // LiDAR -> world, the same for every point
+
+    for (const auto& point : scan.points) {
+        // The SAME skip rule as accumulate_scan_matches: the map must not hold points the filter never used.
+        if (!point.xyz.allFinite() || point.xyz.norm() < params.min_range_m) {
+            continue;
+        }
+
+        const Eigen::Vector3d u = I_T_L * point.xyz;  // p_I: the point in the IMU frame [m]
+
+        // G = ∂p_W/∂(δθ, δp) = [ −R [u]× | I₃ ]  (3×6), evaluated at the UPDATED state.
+        Eigen::Matrix<double, 3, 6> G;
+        G.leftCols<3>()  = -R * manif::skew(u);
+        G.rightCols<3>() = Eigen::Matrix3d::Identity();
+
+        // Σ_W = sensor noise (rotated to the world) + the pose uncertainty seen through G.
+        const Eigen::Matrix3d sensor_cov = lidar::point_covariance(point.xyz, params.sigmas, W_R_L);
+        const Eigen::Matrix3d pose_cov   = G * pose_covariance * G.transpose();
+        const Eigen::Matrix3d sum        = sensor_cov + pose_cov;
+
+        map::MapPoint map_pt;
+        map_pt.position   = lidar_point_to_world(state, I_T_L, point.xyz);
+        map_pt.covariance = 0.5 * (sum + sum.transpose());  // exact symmetry: rounding makes G P Gᵀ asymmetric by ~1e-16
+        out.push_back(map_pt);
+    }
+}
+
+} // namespace tiny_lio_core::filter

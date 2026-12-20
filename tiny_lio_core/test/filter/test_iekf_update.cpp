@@ -8,7 +8,6 @@
 #include "tiny_lio_core/filter/gauss_newton_step.hpp"
 #include "tiny_lio_core/filter/iekf_update.hpp"
 #include "tiny_lio_core/filter/scan_linearization.hpp"
-#include "tiny_lio_core/state/so3_utils.hpp"
 #include "tiny_lio_core/map/map_point.hpp"
 #include "tiny_lio_core/map/octree.hpp"
 #include "tiny_lio_core/state/state.hpp"
@@ -350,7 +349,7 @@ namespace {
 Eigen::Matrix3d right_jacobian_closed_form(const Eigen::Vector3d& theta)
 {
     const double          angle = theta.norm();
-    const Eigen::Matrix3d W     = tiny_lio_core::state::so3_utils::skew(theta);
+    const Eigen::Matrix3d W     = manif::skew(theta);
     return Eigen::Matrix3d::Identity() - (1.0 - std::cos(angle)) / (angle * angle) * W
            + (angle - std::sin(angle)) / (angle * angle * angle) * W * W;
 }

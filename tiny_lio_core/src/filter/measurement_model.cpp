@@ -1,6 +1,5 @@
 #include "tiny_lio_core/filter/measurement_model.hpp"
 
-#include "tiny_lio_core/state/so3_utils.hpp"
 
 namespace tiny_lio_core::filter {
 
@@ -24,7 +23,7 @@ Eigen::Matrix<double, 1, 6> point_plane_jacobian(
     const Eigen::Matrix3d R = state.R.rotation();  // IMU -> world
 
     // (δθ, δp) block order, see the header. nᵀ is a ROW: transpose the normal.
-    jacobian.block<1, 3>(0, 0) = -plane_normal.transpose() * R * state::so3_utils::skew(u); // [m/rad]
+    jacobian.block<1, 3>(0, 0) = -plane_normal.transpose() * R * manif::skew(u); // [m/rad]
     jacobian.block<1, 3>(0, 3) = plane_normal.transpose();                                  // [m/m]
 
     return jacobian;

@@ -4,12 +4,12 @@
 #include <random>
 
 #include "tiny_lio_core/filter/prior_jacobian.hpp"
-#include "tiny_lio_core/state/so3_utils.hpp"
+#include <manif/manif.h>
 #include "tiny_lio_core/state/state.hpp"
 
 using tiny_lio_core::filter::prior_jacobian;
 using tiny_lio_core::state::State;
-using tiny_lio_core::state::so3_utils::skew;
+using manif::skew;
 
 namespace {
 

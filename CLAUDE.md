@@ -81,12 +81,15 @@ Before starting a step, confirm the previous one has been validated (test or exp
 ws/src/
 ├── tiny_lio_core/        # Pure C++ library: state, IMU, deskew, map, IEKF
 │   ├── include/tiny_lio_core/
-│   │   ├── state/        # state, so3_utils, imu (propagation), pose (interpolation)
+│   │   ├── state/        # state, imu (propagation), pose (interpolation),
+│   │   │                 # propagate_to_time (IMU queue -> state/covariance/poses at a time), static_init (gravity-aligned start)
 │   │   ├── lidar/        # point_cloud, deskew, point_covariance (LiDAR ranging model)
 │   │   ├── map/          # voxel_index, map_point, plane, octree, voxel_map,
 │   │   │                 # point_plane (residual + gates), correspondence (plane search)
 │   │   └── filter/       # measurement_model, measurement_accumulator, prior_jacobian, gauss_newton_step,
-│   │                     # scan_linearization, iekf_update (IEKF update + posterior covariance)
+│   │                     # scan_linearization, iekf_update (IEKF update + posterior covariance),
+│   │                     # scan_to_map_points (updated scan -> world map points with pose uncertainty),
+│   │                     # lio_pipeline (LioPipeline: init, propagate, deskew, IEKF update, map insertion; no ROS)
 │   ├── src/              # same subfolders as include/ (state/, lidar/, map/, filter/)
 │   └── test/             # same subfolders; GoogleTest, includes Jacobian verification
 └── tiny_lio_ros/         # ROS 2 node: subscriptions, publishers, tf2
