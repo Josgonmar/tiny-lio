@@ -1,103 +1,409 @@
 #include "tiny_lio_ros/lio_node.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
+
+#include "tiny_lio_core/state/pose.hpp"
+#include "tiny_lio_ros/msg_conversion.hpp"
+
 namespace tiny_lio_ros {
 
-TinyLioNode::TinyLioNode(const rclcpp::NodeOptions& options) : rclcpp::Node("tiny_lio_node", options)
-{
-    declare_and_load_params();
+namespace {
 
-    // IMU needs a deep queue (200+ Hz) and best-effort is typical for sensor data.
+namespace core = tiny_lio_core;
+using core::filter::ScanResult;
+using core::filter::ScanStatus;
+
+constexpr double kPi       = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
+
+// QoS depths [messages]. The IMU callback never waits for the filter, so its queue only absorbs scheduling jitter (and
+// bag playback bursts); the LiDAR queue holds the scans that arrive while one is being processed.
+constexpr std::size_t kImuQueueDepth   = 1000;
+constexpr std::size_t kLidarQueueDepth = 10;
+constexpr std::size_t kOutputQueueDepth = 10;
+
+constexpr int    kThrottleMs           = 2000; // period of the throttled warnings [ms] (ROS time)
+constexpr int    kFewMatchesWarning    = 30;   // fewer point-plane matches than this: the update is mostly the prior
+constexpr double kMaxScanDurationSecs  = 1.0;  // a longer scan means the time field was misread [s]
+constexpr double kRotationOrthoTol     = 1e-6; // |RᵀR − I| allowed in the extrinsic rotation [-]
+
+// ---------------------------------------------------------------- parameters
+
+template <typename T>
+T declare(rclcpp::Node& node, const std::string& name, const T& default_value, const std::string& description)
+{
+    rcl_interfaces::msg::ParameterDescriptor descriptor;
+    descriptor.description = description;
+    descriptor.read_only   = true; // read once at start-up: changing it later would have no effect
+    return node.declare_parameter<T>(name, default_value, descriptor);
+}
+
+Eigen::Isometry3d declare_extrinsics(rclcpp::Node& node)
+{
+    const std::vector<double> t = declare<std::vector<double>>(
+            node, "extrinsic.I_t_L", {0.0, 0.0, 0.0}, "position of the LiDAR in the IMU frame [m]");
+    const std::vector<double> R = declare<std::vector<double>>(
+            node, "extrinsic.I_R_L", {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0},
+            "rotation LiDAR -> IMU, row-major 3x3 (p_I = I_R_L p_L + I_t_L)");
+    if (t.size() != 3 || R.size() != 9) {
+        throw std::invalid_argument("extrinsic.I_t_L needs 3 values and extrinsic.I_R_L 9 (row-major)");
+    }
+    Eigen::Isometry3d I_T_L = Eigen::Isometry3d::Identity();
+    I_T_L.translation()     = Eigen::Vector3d(t[0], t[1], t[2]);
+    I_T_L.linear()          = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(R.data());
+    const Eigen::Matrix3d rotation = I_T_L.linear();
+    if ((rotation.transpose() * rotation - Eigen::Matrix3d::Identity()).norm() > kRotationOrthoTol
+        || rotation.determinant() < 0.0) {
+        throw std::invalid_argument("extrinsic.I_R_L is not a rotation matrix (orthonormal, det = +1)");
+    }
+    return I_T_L;
+}
+
+NodeParams declare_params(rclcpp::Node& node)
+{
+    NodeParams p;
+    p.imu_topic   = declare<std::string>(node, "topics.imu", "/imu", "sensor_msgs/Imu input");
+    p.lidar_topic = declare<std::string>(node, "topics.lidar", "/points", "sensor_msgs/PointCloud2 input");
+    p.odom_frame  = declare<std::string>(node, "frames.odom", "odom", "world frame of the odometry (gravity aligned)");
+    p.imu_frame   = declare<std::string>(node, "frames.imu", "imu_link", "IMU frame: child frame of odometry and TF");
+
+    p.accel_scale      = declare<double>(node, "imu.accel_scale", 1.0, "accel * this = m/s^2 (9.81 if in g)");
+    p.imu_history_secs = declare<double>(node, "imu.history_secs", 1.0, "IMU replay window of the IMU-rate odometry [s]");
+
+    p.imu_wait_timeout_secs = declare<double>(node, "sync.imu_wait_timeout_secs", 0.1,
+                                              "max wait for the IMU to cover a scan in the LiDAR callback [s]");
+    p.max_pending_scans     = declare<int>(node, "sync.max_pending_scans", 5, "scans buffered while waiting for IMU");
+
+    p.publish_imu_rate_odometry = declare<bool>(node, "publish.imu_rate_odometry", true, "publish odometry/imu");
+    p.publish_tf                = declare<bool>(node, "publish.tf", true, "broadcast odom -> imu");
+    p.tf_at_imu_rate            = declare<bool>(node, "publish.tf_at_imu_rate", true, "TF from the IMU-rate odometry");
+    p.publish_registered_cloud  = declare<bool>(node, "publish.registered_cloud", true, "publish cloud_registered");
+
+    // The filter. Start from the PV-LIO values (default_lio_params) and override what is exposed.
+    core::filter::LioParams& lio = p.lio;
+    lio = core::filter::default_lio_params(declare_extrinsics(node), /*imu_period_secs, unused: Q is set below*/ 1.0);
+
+    lio.scan_filter.min_range_m  = declare<double>(node, "preprocess.min_range_m", 1.0, "blind distance [m]");
+    lio.scan_filter.max_range_m  = declare<double>(node, "preprocess.max_range_m", 100.0, "max range [m]");
+    lio.scan_filter.keep_every_n = declare<int>(node, "preprocess.keep_every_n", 1, "keep 1 of every N raw points");
+    lio.downsample_voxel_size_m  = declare<double>(node, "preprocess.voxel_size_m", 0.4,
+                                                   "downsampling of the deskewed scan [m], <= 0 disables it");
+
+    lio.iekf.linearization.sigmas.range_m     = declare<double>(node, "sensor.range_sigma_m", 0.04, "sigma_r [m]");
+    lio.iekf.linearization.sigmas.bearing_rad = kDegToRad * declare<double>(node, "sensor.bearing_sigma_deg", 0.1,
+                                                                           "sigma_theta [deg]");
+
+    using core::state::NoiseIdx;
+    const double gyro  = declare<double>(node, "noise.gyro_density", 2.5e-4, "gyro noise density [(rad/s)^2 s]");
+    const double accel = declare<double>(node, "noise.accel_density", 1.0e-3, "accel noise density [(m/s^2)^2 s]");
+    const double bg    = declare<double>(node, "noise.gyro_bias_density", 1.33e-6, "gyro bias random walk [(rad/s)^2/s]");
+    const double ba    = declare<double>(node, "noise.accel_bias_density", 2.15e-5, "accel bias random walk [(m/s^2)^2/s]");
+    lio.noise_density_cov.setZero();
+    lio.noise_density_cov.block<3, 3>(NoiseIdx::NG, NoiseIdx::NG).diagonal().setConstant(gyro);
+    lio.noise_density_cov.block<3, 3>(NoiseIdx::NA, NoiseIdx::NA).diagonal().setConstant(accel);
+    lio.noise_density_cov.block<3, 3>(NoiseIdx::NBG, NoiseIdx::NBG).diagonal().setConstant(bg);
+    lio.noise_density_cov.block<3, 3>(NoiseIdx::NBA, NoiseIdx::NBA).diagonal().setConstant(ba);
+
+    lio.iekf.max_iterations         = declare<int>(node, "iekf.max_iterations", lio.iekf.max_iterations, "GN steps");
+    lio.iekf.rotation_tolerance_rad = declare<double>(node, "iekf.rotation_tolerance_rad", lio.iekf.rotation_tolerance_rad,
+                                                      "convergence on the rotation step [rad]");
+    lio.iekf.position_tolerance_m   = declare<double>(node, "iekf.position_tolerance_m", lio.iekf.position_tolerance_m,
+                                                      "convergence on the position step [m]");
+    lio.iekf.linearization.gates.distance_gate_sigmas = declare<double>(
+            node, "iekf.distance_gate_sigmas", lio.iekf.linearization.gates.distance_gate_sigmas, "k_r [-]");
+    lio.iekf.linearization.gates.patch_gate_sigmas = declare<double>(
+            node, "iekf.patch_gate_sigmas", lio.iekf.linearization.gates.patch_gate_sigmas, "k_d [-]");
+
+    lio.static_init.window_secs = declare<double>(node, "init.window_secs", lio.static_init.window_secs,
+                                                  "static IMU window before the first scan [s]");
+    lio.static_init.min_samples = declare<int>(node, "init.min_samples", lio.static_init.min_samples, "[-]");
+    lio.static_init.nominal_gravity_m_s2 = declare<double>(node, "init.gravity_m_s2",
+                                                           lio.static_init.nominal_gravity_m_s2, "[m/s^2]");
+    lio.static_init.gravity_tolerance_m_s2 = declare<double>(node, "init.gravity_tolerance_m_s2",
+                                                             lio.static_init.gravity_tolerance_m_s2, "[m/s^2]");
+
+    lio.map.voxel_size_m = declare<double>(node, "map.voxel_size_m", lio.map.voxel_size_m, "root voxel side [m]");
+    lio.map.max_layer    = declare<int>(node, "map.max_layer", lio.map.max_layer, "deepest octree layer [-]");
+    lio.map.max_normal_variance_m2 = declare<double>(node, "map.max_normal_variance_m2",
+                                                     lio.map.max_normal_variance_m2, "planarity threshold [m^2]");
+    lio.map.in_plane_fraction = declare<double>(node, "map.in_plane_fraction", lio.map.in_plane_fraction, "[-]");
+    lio.map.max_points_per_node = static_cast<std::size_t>(declare<int>(
+            node, "map.max_points_per_node", static_cast<int>(lio.map.max_points_per_node), "[-]"));
+
+    if (lio.downsample_voxel_size_m * 2.0 > lio.map.voxel_size_m) {
+        RCLCPP_WARN(node.get_logger(),
+                    "preprocess.voxel_size_m (%.2f m) is more than half of map.voxel_size_m (%.2f m): a plane crossing a "
+                    "map voxel may keep fewer than 5 points and never be fitted",
+                    lio.downsample_voxel_size_m, lio.map.voxel_size_m);
+    }
+    return p;
+}
+
+double scan_end_time_sec(const core::lidar::PointCloud& scan)
+{
+    double max_offset_sec = 0.0;
+    for (const core::lidar::Point3D& point : scan.points) {
+        max_offset_sec = std::max(max_offset_sec, point.offset_time_sec);
+    }
+    return scan.start_time_sec + max_offset_sec;
+}
+
+} // namespace
+
+TinyLioNode::TinyLioNode(const rclcpp::NodeOptions& options)
+    : rclcpp::Node("tiny_lio_node", options),
+      params_(declare_params(*this)),
+      latest_imu_time_sec_(-std::numeric_limits<double>::infinity()),
+      imu_propagator_(params_.lio.noise_density_cov, params_.imu_history_secs),
+      pipeline_(params_.lio)
+{
+    imu_group_   = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    lidar_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
+    rclcpp::SubscriptionOptions imu_options;
+    imu_options.callback_group = imu_group_;
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-            params_.imu_topic,
-            rclcpp::SensorDataQoS().keep_last(2000),
-            std::bind(&TinyLioNode::imu_callback, this, std::placeholders::_1));
+            params_.imu_topic, rclcpp::SensorDataQoS().keep_last(kImuQueueDepth),
+            [this](const sensor_msgs::msg::Imu::ConstSharedPtr& msg) { imu_callback(msg); }, imu_options);
+
+    rclcpp::SubscriptionOptions lidar_options;
+    lidar_options.callback_group = lidar_group_;
     lidar_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
-            params_.lidar_topic,
-            rclcpp::SensorDataQoS(),
-            std::bind(&TinyLioNode::lidar_callback, this, std::placeholders::_1));
+            params_.lidar_topic, rclcpp::SensorDataQoS().keep_last(kLidarQueueDepth),
+            [this](const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) { lidar_callback(msg); }, lidar_options);
 
-    odom_pub_       = create_publisher<nav_msgs::msg::Odometry>("odometry", 10);
-    path_pub_       = create_publisher<nav_msgs::msg::Path>("path", 10);
-    cloud_pub_      = create_publisher<sensor_msgs::msg::PointCloud2>("cloud_registered", 10);
-    tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(this);
+    const rclcpp::QoS output_qos = rclcpp::QoS(kOutputQueueDepth).reliable();
+    odom_pub_     = create_publisher<nav_msgs::msg::Odometry>("odometry", output_qos);
+    odom_imu_pub_ = create_publisher<nav_msgs::msg::Odometry>("odometry/imu", output_qos);
+    cloud_pub_    = create_publisher<sensor_msgs::msg::PointCloud2>("cloud_registered", output_qos);
+    tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
-    path_.header.frame_id = params_.odom_frame;
-
-    RCLCPP_INFO(
-            get_logger(),
-            "tiny_lio started. lidar: %s, imu: %s",
-            params_.lidar_topic.c_str(),
-            params_.imu_topic.c_str());
+    RCLCPP_INFO(get_logger(), "tiny_lio started. imu: %s, lidar: %s, odometry %s -> %s", params_.imu_topic.c_str(),
+                params_.lidar_topic.c_str(), params_.odom_frame.c_str(), params_.imu_frame.c_str());
+    RCLCPP_INFO(get_logger(), "keep the sensor STILL for the first %.2f s: the first scan initializes the filter",
+                params_.lio.static_init.window_secs);
 }
 
-void TinyLioNode::declare_and_load_params()
+// ------------------------------------------------------------------------------------------------ IMU callback
+
+void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg)
 {
-    params_.lidar_topic = declare_parameter<std::string>("topics.lidar", "/points");
-    params_.imu_topic   = declare_parameter<std::string>("topics.imu", "/imu");
-    params_.map_frame   = declare_parameter<std::string>("frames.map", "map");
-    params_.odom_frame  = declare_parameter<std::string>("frames.odom", "odom");
-    params_.base_frame  = declare_parameter<std::string>("frames.base", "base_link");
+    const core::state::ImuSample sample = from_ros_imu(*msg, params_.accel_scale);
+    if (!std::isfinite(sample.timestamp_sec) || !sample.accel.allFinite() || !sample.gyro.allFinite()) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "IMU sample with non-finite values dropped");
+        return;
+    }
 
-    params_.blind_dist       = declare_parameter<double>("preprocess.blind_dist", 0.5);
-    params_.point_filter_num = declare_parameter<int>("preprocess.point_filter_num", 3);
-    params_.voxel_size       = declare_parameter<double>("preprocess.voxel_size", 0.5);
+    std::optional<Posterior> posterior;
+    {
+        std::lock_guard<std::mutex> lock(shared_mutex_);
+        if (sample.timestamp_sec <= latest_imu_time_sec_) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
+                                 "IMU sample at %.6f s is not newer than the previous one (%.6f s): dropped",
+                                 sample.timestamp_sec, latest_imu_time_sec_);
+            return;
+        }
+        imu_for_pipeline_.push_back(sample);
+        latest_imu_time_sec_ = sample.timestamp_sec;
+        posterior.swap(posterior_for_imu_);
+    }
+    imu_arrived_.notify_one();
 
-    const auto t = declare_parameter<std::vector<double>>("extrinsic.t_imu_lidar", {0.0, 0.0, 0.0});
-    const auto R = declare_parameter<std::vector<double>>(
-            "extrinsic.R_imu_lidar", {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
-    params_.t_imu_lidar = Eigen::Vector3d(t[0], t[1], t[2]);
-    params_.R_imu_lidar = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(R.data());
-
-    params_.gyr_cov   = declare_parameter<double>("noise.gyr_cov", 0.1);
-    params_.acc_cov   = declare_parameter<double>("noise.acc_cov", 0.1);
-    params_.b_gyr_cov = declare_parameter<double>("noise.b_gyr_cov", 0.0001);
-    params_.b_acc_cov = declare_parameter<double>("noise.b_acc_cov", 0.0001);
-
-    params_.max_iterations = declare_parameter<int>("iekf.max_iterations", 4);
-    params_.epsilon        = declare_parameter<double>("iekf.epsilon", 0.001);
-    params_.lidar_meas_cov = declare_parameter<double>("iekf.lidar_meas_cov", 0.001);
-
-    params_.map_resolution   = declare_parameter<double>("map.resolution", 0.5);
-    params_.plane_threshold  = declare_parameter<double>("map.plane_threshold", 0.1);
-    params_.num_match_points = declare_parameter<int>("map.num_match_points", 5);
+    // From here on, only objects that this callback owns.
+    if (posterior) {
+        imu_propagator_.reset(posterior->state, posterior->covariance, posterior->time_sec);
+    }
+    if (!imu_propagator_.add(sample) || !imu_propagator_.advanced()) {
+        return; // not initialized yet
+    }
+    if (params_.publish_imu_rate_odometry) {
+        odom_imu_pub_->publish(make_odometry(imu_propagator_.state(), imu_propagator_.covariance(),
+                                             imu_propagator_.angular_velocity(), imu_propagator_.time_sec(),
+                                             params_.odom_frame, params_.imu_frame));
+    }
+    if (params_.publish_tf && params_.tf_at_imu_rate) {
+        tf_broadcaster_->sendTransform(make_transform(imu_propagator_.state(), imu_propagator_.time_sec(),
+                                                      params_.odom_frame, params_.imu_frame));
+    }
 }
 
-void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg)
+// ------------------------------------------------------------------------------------------------ LiDAR callback
+
+void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg)
 {
-    std::lock_guard<std::mutex> lock(buffer_mutex_);
-    imu_buffer_.push_back(msg);
-    // TODO: check for time going backwards
+    std::string error;
+    if (!cloud_layout_) {
+        cloud_layout_ = detect_cloud_layout(*msg, error);
+        if (!cloud_layout_) {
+            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "cannot read the LiDAR cloud: %s",
+                                  error.c_str());
+            return;
+        }
+        RCLCPP_INFO(get_logger(), "LiDAR detected: %s (time field '%s', %s, x%g to seconds)",
+                    to_string(cloud_layout_->type), cloud_layout_->time_field_name.c_str(),
+                    cloud_layout_->time_is_absolute ? "absolute" : "relative to the stamp",
+                    cloud_layout_->time_scale_to_sec);
+    }
+
+    core::lidar::PointCloud scan;
+    if (!from_ros_cloud(*msg, *cloud_layout_, scan, error)) {
+        RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "LiDAR cloud dropped: %s", error.c_str());
+        return;
+    }
+    if (scan.points.empty()) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "LiDAR cloud without valid points dropped");
+        return;
+    }
+    const double duration_secs = scan_end_time_sec(scan) - scan.start_time_sec;
+    if (duration_secs > kMaxScanDurationSecs) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
+                             "scan lasts %.3f s: the per-point time field is probably misread", duration_secs);
+    }
+
+    pending_scans_.push_back(std::move(scan));
+    // Before the initialization only the newest scan is useful (the static window is the one that ends with it); after
+    // it, scans must be processed in order and the oldest is dropped only if the IMU stalls for too long.
+    const std::size_t max_pending = pipeline_.initialized() ? static_cast<std::size_t>(std::max(params_.max_pending_scans, 1)) : 1;
+    while (pending_scans_.size() > max_pending) {
+        pending_scans_.pop_front();
+        if (pipeline_.initialized()) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
+                                 "more than %zu scans waiting for IMU: the oldest one was dropped", max_pending);
+        }
+    }
+
+    // Wait (bounded) for the IMU to cover the oldest pending scan, then take everything the IMU callback queued. The
+    // wait runs in this callback's own thread: the IMU callback keeps running meanwhile.
+    const double             needed_sec = scan_end_time_sec(pending_scans_.front());
+    std::deque<core::state::ImuSample> new_imu;
+    {
+        std::unique_lock<std::mutex> lock(shared_mutex_);
+        imu_arrived_.wait_for(lock, std::chrono::duration<double>(params_.imu_wait_timeout_secs),
+                              [&] { return latest_imu_time_sec_ >= needed_sec; });
+        new_imu.swap(imu_for_pipeline_);
+    }
+    for (const core::state::ImuSample& sample : new_imu) {
+        pipeline_.add_imu(sample);
+        recent_imu_.push_back(sample);
+    }
+
+    process_pending_scans();
 }
 
-void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+void TinyLioNode::process_pending_scans()
 {
-    // TODO: convert PointCloud2 -> our Cloud type
-    tiny_lio_core::lidar::PointCloud cloud;
+    while (!pending_scans_.empty()) {
+        const auto       start  = std::chrono::steady_clock::now();
+        const ScanResult result = pipeline_.process_scan(pending_scans_.front());
+        const double processing_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
-    std::lock_guard<std::mutex> lock(buffer_mutex_);
-    lidar_buffer_.push_back(std::move(cloud));
-    lidar_time_buffer_.push_back(rclcpp::Time(msg->header.stamp).seconds());
-    // TODO: preprocess (blind zone, point filter, per-point timestamps),
-    //       then trigger the sync + filter pipeline.
+        if (result.status == ScanStatus::WaitingForImu) {
+            RCLCPP_DEBUG(get_logger(), "scan waiting for IMU (%zu pending)", pending_scans_.size());
+            return; // retried with the next scan
+        }
+        pending_scans_.pop_front();
+        handle_result(result, processing_ms);
+    }
 }
 
-void TinyLioNode::publish_odometry(const rclcpp::Time& stamp)
+void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
 {
-    // TODO: fill from the filter state (pose of base/IMU in odom frame)
-    nav_msgs::msg::Odometry odom;
-    odom.header.stamp    = stamp;
-    odom.header.frame_id = params_.odom_frame;
-    odom.child_frame_id  = params_.base_frame;
-    odom_pub_->publish(odom);
+    switch (result.status) {
+    case ScanStatus::Initialized:
+        RCLCPP_INFO(get_logger(),
+                    "initialized at t = %.3f s: |g| = %.3f m/s^2, bg = [%.4f %.4f %.4f] rad/s, %zu map points",
+                    result.time_sec, pipeline_.state().g.norm(), pipeline_.state().bg.x(), pipeline_.state().bg.y(),
+                    pipeline_.state().bg.z(), result.points_inserted);
+        break;
+    case ScanStatus::Updated:
+        RCLCPP_DEBUG(get_logger(),
+                     "scan %.3f s: %zu raw, %zu filtered, %zu downsampled, %d matches, %d iterations%s, %.1f ms",
+                     result.time_sec, result.points_raw, result.points_filtered, result.points_downsampled,
+                     result.matches, result.iterations, result.converged ? "" : " (not converged)", processing_ms);
+        if (!result.update_ok) {
+            RCLCPP_WARN(get_logger(), "IEKF update failed numerically at %.3f s: the state is the IMU prediction",
+                        result.time_sec);
+        } else if (result.matches < kFewMatchesWarning) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
+                                 "only %d point-plane matches: the update relies mostly on the IMU", result.matches);
+        }
+        if (!result.deskew_ok) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "scan used without deskewing");
+        }
+        break;
+    case ScanStatus::InitRejected:
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
+                             "initialization rejected: |accel| is far from gravity. Is the sensor still, and is the "
+                             "accelerometer in m/s^2 (imu.accel_scale)?");
+        return;
+    case ScanStatus::InvalidScan:
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
+                             "invalid scan dropped (%zu raw points, %zu after the range filter, or older than the "
+                             "state)",
+                             result.points_raw, result.points_filtered);
+        return;
+    case ScanStatus::WaitingForImu:
+        return;
+    }
+
+    // Initialized or Updated: hand the posterior to the IMU callback, and publish.
+    {
+        std::lock_guard<std::mutex> lock(shared_mutex_);
+        posterior_for_imu_ = Posterior{pipeline_.state(), pipeline_.covariance(), pipeline_.state_time_sec()};
+    }
+    publish_lidar_rate_outputs();
+
+    // The IMU kept for gyro_at: only what can still cover the next scan end (the straddling sample stays).
+    while (recent_imu_.size() > 1 && recent_imu_[1].timestamp_sec <= pipeline_.state_time_sec()) {
+        recent_imu_.pop_front();
+    }
 }
 
-void TinyLioNode::publish_cloud(const tiny_lio_core::lidar::PointCloud& /*cloud*/, const rclcpp::Time& stamp)
+Eigen::Vector3d TinyLioNode::gyro_at(double time_sec) const
 {
-    sensor_msgs::msg::PointCloud2 msg;
-    // TODO: convert our Cloud type -> PointCloud2
-    msg.header.stamp    = stamp;
-    msg.header.frame_id = params_.odom_frame;
-    cloud_pub_->publish(msg);
+    // Backward hold: the sample that covers time_sec is the first one stamped at or after it.
+    for (const core::state::ImuSample& sample : recent_imu_) {
+        if (sample.timestamp_sec >= time_sec) {
+            return sample.gyro;
+        }
+    }
+    return recent_imu_.empty() ? Eigen::Vector3d::Zero() : recent_imu_.back().gyro;
+}
+
+void TinyLioNode::publish_lidar_rate_outputs()
+{
+    const core::state::State& x = pipeline_.state();
+    const double              t = pipeline_.state_time_sec();
+
+    odom_pub_->publish(make_odometry(x, pipeline_.covariance(), gyro_at(t) - x.bg, t, params_.odom_frame,
+                                     params_.imu_frame));
+
+    if (params_.publish_tf && !params_.tf_at_imu_rate) {
+        tf_broadcaster_->sendTransform(make_transform(x, t, params_.odom_frame, params_.imu_frame));
+    }
+
+    if (params_.publish_registered_cloud && cloud_pub_->get_subscription_count() > 0) {
+        // The deskewed scan is in the LiDAR frame at t: W_T_L = W_T_I(t) · I_T_L.
+        core::state::Pose pose;
+        pose.p = x.p;
+        pose.R = x.R;
+        const Eigen::Isometry3d W_T_L = core::state::to_isometry(pose) * params_.lio.I_T_L;
+
+        std_msgs::msg::Header header;
+        header.stamp    = to_ros_time(t);
+        header.frame_id = params_.odom_frame;
+        to_ros_cloud(pipeline_.deskewed_scan(), W_T_L, header, cloud_msg_);
+        cloud_pub_->publish(cloud_msg_);
+    }
 }
 
 } // namespace tiny_lio_ros

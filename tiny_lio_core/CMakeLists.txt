@@ -38,6 +38,8 @@ add_library(tiny_lio_core
   src/state/propagate_to_time.cpp
   src/state/static_init.cpp
   src/lidar/deskew.cpp
+  src/lidar/preprocess.cpp
+  src/state/imu_forward_propagator.cpp
   src/map/plane.cpp
   src/map/octree.cpp
   src/map/voxel_map.cpp
@@ -86,6 +88,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_propagate_to_time tiny_lio_core)
   ament_add_gtest(test_static_init test/state/test_static_init.cpp)
   target_link_libraries(test_static_init tiny_lio_core)
+  ament_add_gtest(test_imu_forward_propagator test/state/test_imu_forward_propagator.cpp)
+  target_link_libraries(test_imu_forward_propagator tiny_lio_core)
+  ament_add_gtest(test_preprocess test/lidar/test_preprocess.cpp)
+  target_link_libraries(test_preprocess tiny_lio_core)
   ament_add_gtest(test_deskew test/lidar/test_deskew.cpp)
   target_link_libraries(test_deskew tiny_lio_core)
   ament_add_gtest(test_voxel_index test/map/test_voxel_index.cpp)

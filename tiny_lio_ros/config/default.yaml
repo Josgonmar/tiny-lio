@@ -1,36 +1,70 @@
+# tiny_lio_node parameters. All are read once at start-up (read-only).
+# Defaults are PV-LIO's (config/velodyne.yaml, IMU_Processing.hpp) in our conventions: a starting point to tune.
 tiny_lio_node:
   ros__parameters:
     topics:
-      lidar: "/points"
-      imu: "/imu"
+      imu: "/imu"                  # sensor_msgs/Imu
+      lidar: "/points"             # sensor_msgs/PointCloud2; the LiDAR type is detected from its fields
     frames:
-      map: "map"
-      odom: "odom"
-      base: "base_link"
+      odom: "odom"                 # W: gravity-aligned world = IMU pose at initialization (yaw 0, p = 0)
+      imu: "imu_link"              # I: child frame of the odometry and of the TF odom -> imu
+
+    imu:
+      accel_scale: 1.0             # accel * this = m/s^2. 9.81 if the driver publishes g (e.g. Livox built-in IMU)
+      history_secs: 1.0            # [s] IMU kept to replay the IMU-rate odometry after each LiDAR update. Must exceed
+                                   #     scan duration + processing latency
+
+    sync:
+      imu_wait_timeout_secs: 0.1   # [s] max wait, in the LiDAR callback, for the IMU to reach the end of a scan
+      max_pending_scans: 5         # scans buffered while the IMU is late; beyond this the oldest one is dropped
 
     preprocess:
-      blind_dist: 0.5        # [m] discard points closer than this
-      point_filter_num: 3    # keep 1 of every N points
-      voxel_size: 0.5        # [m] downsample leaf size
+      min_range_m: 1.0             # [m] blind distance, applied BEFORE deskewing (PV-LIO: blind 1)
+      max_range_m: 100.0           # [m] applied BEFORE deskewing (PV-LIO: det_range 100)
+      keep_every_n: 1              # keep 1 of every N raw points, BEFORE deskewing (PV-LIO: point_filter_num 1)
+      voxel_size_m: 0.4            # [m] downsampling AFTER deskewing (closest real point to each voxel centroid).
+                                   #     Keep it <= map.voxel_size_m / 2, or planes get < 5 points per map voxel.
+                                   #     <= 0 disables it. (PV-LIO: down_sample_size 0.4)
 
-    extrinsic:               # LiDAR pose expressed in the IMU frame
-      t_imu_lidar: [0.0, 0.0, 0.0]
-      R_imu_lidar: [1.0, 0.0, 0.0,
-                    0.0, 1.0, 0.0,
-                    0.0, 0.0, 1.0]   # row-major
+    extrinsic:                     # I_T_L: pose of the LiDAR in the IMU frame, p_I = I_R_L p_L + I_t_L
+      I_t_L: [0.0, 0.0, 0.0]       # [m]                       (PV-LIO: extrinsic_T, same convention)
+      I_R_L: [1.0, 0.0, 0.0,       # rotation LiDAR -> IMU, row-major (PV-LIO: extrinsic_R, same convention)
+              0.0, 1.0, 0.0,
+              0.0, 0.0, 1.0]
 
-    noise:
-      gyr_cov: 0.1
-      acc_cov: 0.1
-      b_gyr_cov: 0.0001
-      b_acc_cov: 0.0001
+    sensor:                        # LiDAR ranging model
+      range_sigma_m: 0.04          # [m]   sigma_r along the beam (PV-LIO: ranging_cov)
+      bearing_sigma_deg: 0.1       # [deg] sigma_theta across the beam (PV-LIO: angle_cov)
+
+    noise:                         # IMU noise DENSITIES Q_c (continuous time). From a per-sample variance
+                                   # sigma^2 (PV-LIO's *_cov): density = sigma^2 / imu_rate_hz. Defaults: PV-LIO at 200 Hz
+      gyro_density: 2.5e-4         # [(rad/s)^2 s]   = 0.05 / 200
+      accel_density: 1.0e-3        # [(m/s^2)^2 s]   = 0.2 / 200
+      gyro_bias_density: 1.33e-6   # [(rad/s)^2 / s] = 2.66e-4 / 200   (bias random walk)
+      accel_bias_density: 2.15e-5  # [(m/s^2)^2 / s] = 4.3e-3 / 200    (bias random walk)
 
     iekf:
-      max_iterations: 4
-      epsilon: 0.001
-      lidar_meas_cov: 0.001
+      max_iterations: 4            # Gauss-Newton steps per scan (PV-LIO: max_iteration 4)
+      rotation_tolerance_rad: 0.001  # [rad] converged when the rotation step is below this ...
+      position_tolerance_m: 0.001    # [m]   ... and the position step below this
+      distance_gate_sigmas: 3.0    # accept a point-plane match if |r| < k_r sigma
+      patch_gate_sigmas: 3.0       # accept it if the point is within k_d sqrt(lambda_max) of the plane's patch
 
-    map:
-      resolution: 0.5
-      plane_threshold: 0.1
-      num_match_points: 5
+    init:                          # the sensor must be STILL during this window, which ends with the first scan
+      window_secs: 0.5             # [s]
+      min_samples: 10              # IMU samples in the window at least
+      gravity_m_s2: 9.81           # [m/s^2] expected |accel| at rest
+      gravity_tolerance_m_s2: 1.0  # [m/s^2] reject the window if | |accel| - gravity | exceeds this
+
+    map:                           # VoxelMap (PV-LIO: mapping/*)
+      voxel_size_m: 1.0            # [m] root voxel side (voxel_size)
+      max_layer: 4                 # deepest octree layer, 0 = never split (max_layer)
+      max_normal_variance_m2: 0.01 # [m^2] max variance along the normal to be a plane (plannar_threshold)
+      in_plane_fraction: 0.1       # min in-plane variance, as a fraction of a full patch's L^2/12
+      max_points_per_node: 1000    # a leaf stops accepting points beyond this (max_points_size)
+
+    publish:
+      imu_rate_odometry: true      # odometry/imu: IMU prediction from the last posterior, at IMU rate
+      tf: true                     # odom -> imu
+      tf_at_imu_rate: true         # true: TF from odometry/imu (smooth); false: from odometry (LiDAR rate)
+      registered_cloud: true       # cloud_registered: the deskewed scan in the odom frame (only if subscribed)

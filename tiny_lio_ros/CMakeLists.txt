@@ -17,30 +17,54 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(tiny_lio_core REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(builtin_interfaces REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
-find_package(tf2 REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
+
+# Message <-> core conversions: no node, no executor, so they can be unit tested.
+add_library(tiny_lio_ros_conversions STATIC
+  src/cloud_conversion.cpp
+  src/msg_conversion.cpp
+)
+target_include_directories(tiny_lio_ros_conversions PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+)
+target_link_libraries(tiny_lio_ros_conversions PUBLIC
+  tiny_lio_core::tiny_lio_core
+  Eigen3::Eigen
+  ${builtin_interfaces_TARGETS}
+  ${std_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
+  ${geometry_msgs_TARGETS}
+)
 
 add_executable(tiny_lio_node
   src/main.cpp
   src/lio_node.cpp
 )
-target_include_directories(tiny_lio_node PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-)
-target_link_libraries(tiny_lio_node tiny_lio_core::tiny_lio_core Eigen3::Eigen)
-ament_target_dependencies(tiny_lio_node
-  rclcpp sensor_msgs nav_msgs geometry_msgs tf2 tf2_ros
+target_link_libraries(tiny_lio_node
+  tiny_lio_ros_conversions
+  rclcpp::rclcpp
+  tf2_ros::tf2_ros
+  ${rcl_interfaces_TARGETS}
 )
 
 install(TARGETS tiny_lio_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config rviz DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_cloud_conversion test/test_cloud_conversion.cpp)
+  target_link_libraries(test_cloud_conversion tiny_lio_ros_conversions)
+  ament_add_gtest(test_msg_conversion test/test_msg_conversion.cpp)
+  target_link_libraries(test_msg_conversion tiny_lio_ros_conversions)
+
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
 endif()

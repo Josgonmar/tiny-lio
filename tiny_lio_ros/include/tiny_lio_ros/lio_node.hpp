@@ -1,92 +1,115 @@
 #pragma once
 
-#include <tf2_ros/transform_broadcaster.h>
-
-#include <Eigen/Dense>
+#include <condition_variable>
 #include <deque>
-#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
+
 #include <nav_msgs/msg/odometry.hpp>
-#include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
-#include <string>
+#include <tf2_ros/transform_broadcaster.h>
 
+#include "tiny_lio_core/filter/lio_pipeline.hpp"
 #include "tiny_lio_core/lidar/point_cloud.hpp"
+#include "tiny_lio_core/state/imu.hpp"
+#include "tiny_lio_core/state/imu_forward_propagator.hpp"
+#include "tiny_lio_core/state/state.hpp"
+#include "tiny_lio_ros/cloud_conversion.hpp"
 
 namespace tiny_lio_ros {
 
-struct Params
+// Everything the node reads from its ROS parameters (see config/default.yaml for each one, with units).
+struct NodeParams
 {
-    // Topics / frames
-    std::string lidar_topic;
     std::string imu_topic;
-    std::string map_frame;
-    std::string odom_frame;
-    std::string base_frame;
+    std::string lidar_topic;
+    std::string odom_frame; // W: the gravity-aligned world of the filter (the IMU pose at initialization, yaw 0)
+    std::string imu_frame;  // I: child frame of the odometry and the TF
 
-    // Preprocessing
-    double blind_dist;       // drop points closer than this [m]
-    int    point_filter_num; // keep 1 of every N points
-    double voxel_size;       // downsample leaf size [m]
+    double accel_scale = 1.0;           // IMU accel · this = m/s² (9.81 if the driver publishes g)
+    double imu_history_secs = 1.0;      // IMU kept to replay the IMU-rate prediction after each update [s]
+    double imu_wait_timeout_secs = 0.1; // max wait, in the LiDAR callback, for the IMU to reach the end of a scan [s]
+    int    max_pending_scans = 5;       // scans waiting for IMU; older ones are dropped beyond this
 
-    // Extrinsics: LiDAR pose in IMU frame (p_IL, R_IL)
-    Eigen::Vector3d t_imu_lidar;
-    Eigen::Matrix3d R_imu_lidar;
+    bool publish_imu_rate_odometry = true;
+    bool publish_tf                = true;
+    bool tf_at_imu_rate            = true; // TF from the IMU-rate prediction (smooth) or from the LiDAR updates
+    bool publish_registered_cloud  = true;
 
-    // Noise (continuous-time densities)
-    double gyr_cov;
-    double acc_cov;
-    double b_gyr_cov;
-    double b_acc_cov;
-
-    // IEKF
-    int    max_iterations;
-    double epsilon;        // convergence threshold on the state update
-    double lidar_meas_cov; // point-to-plane measurement variance [m^2]
-
-    // Map
-    double map_resolution;   // ikd-tree / voxel-map resolution [m]
-    double plane_threshold;  // max point-to-plane residual to accept plane fit [m]
-    int    num_match_points; // k nearest neighbours for plane fit
+    tiny_lio_core::filter::LioParams lio;
 };
 
+// ROS 2 adapter of tiny_lio_core::filter::LioPipeline. Two callbacks, each in its own MutuallyExclusive callback group,
+// run in parallel on a MultiThreadedExecutor:
+//
+//   IMU callback (every sample)                          LiDAR callback (every scan)
+//   ──────────────────────────                           ─────────────────────────────────────────
+//   convert ─┬─► imu_for_pipeline_ ──(shared, mutex)──►  drain into the pipeline
+//            │   notify ───────────────────────────────► wait (bounded) until the IMU covers the scan
+//            │                                           pipeline: filter, propagate, deskew, downsample, IEKF, map
+//   reset ◄──┴── posterior_for_imu_ ◄──(shared, mutex)── hand over the new posterior (x⁺, P⁺, t)
+//   ImuForwardPropagator: x, P at the sample time        publish odometry (LiDAR rate), cloud, [TF]
+//   publish odometry (IMU rate), [TF]
+//
+// Ownership: the pipeline is touched ONLY by the LiDAR callback, the forward propagator ONLY by the IMU callback; the
+// mutex protects only the two hand-over slots, so no callback ever waits for the other one's computation (the IMU
+// callback holds the lock for a push_back, never during an update).
 class TinyLioNode : public rclcpp::Node
 {
   public:
     explicit TinyLioNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
 
   private:
-    void declare_and_load_params();
-    void imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg);
-    void lidar_callback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+    // A posterior handed from the LiDAR callback to the IMU callback.
+    struct Posterior
+    {
+        tiny_lio_core::state::State      state;
+        tiny_lio_core::state::State::Cov covariance;
+        double                           time_sec = 0.0;
+    };
 
-    // TODO: sync IMU/LiDAR (package measurements between two scans)
-    // TODO: IMU init (gravity + gyro bias estimate while static)
-    // TODO: forward propagation + backward propagation (motion undistortion)
-    // TODO: iterated update with point-to-plane residuals
-    // TODO: map update (incremental)
+    void imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg);
+    void lidar_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
 
-    void publish_odometry(const rclcpp::Time& stamp);
-    void publish_cloud(const tiny_lio_core::lidar::PointCloud& cloud, const rclcpp::Time& stamp);
+    // LiDAR callback only.
+    void process_pending_scans();
+    void handle_result(const tiny_lio_core::filter::ScanResult& result, double processing_ms);
+    void publish_lidar_rate_outputs();
+    Eigen::Vector3d gyro_at(double time_sec) const;
 
-    Params params_;
+    // Parameters first: the members below are built from them.
+    NodeParams params_;
+
+    rclcpp::CallbackGroup::SharedPtr imu_group_;
+    rclcpp::CallbackGroup::SharedPtr lidar_group_;
 
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr         imu_sub_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub_;
-    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr          odom_pub_;
-    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr              path_pub_;
+    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr          odom_pub_;     // LiDAR rate (posterior)
+    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr          odom_imu_pub_; // IMU rate (prediction)
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr    cloud_pub_;
     std::unique_ptr<tf2_ros::TransformBroadcaster>                 tf_broadcaster_;
 
-    std::mutex                                   buffer_mutex_;
-    std::deque<sensor_msgs::msg::Imu::SharedPtr> imu_buffer_;
-    std::deque<tiny_lio_core::lidar::PointCloud>        lidar_buffer_;
-    std::deque<double>                           lidar_time_buffer_;
+    // ---- Shared between the callbacks: guarded by shared_mutex_ ----
+    std::mutex                             shared_mutex_;
+    std::condition_variable                imu_arrived_;
+    std::deque<tiny_lio_core::state::ImuSample> imu_for_pipeline_;  // IMU -> LiDAR callback
+    double                                 latest_imu_time_sec_;     // newest sample accepted [s]
+    std::optional<Posterior>               posterior_for_imu_;      // LiDAR -> IMU callback
 
-    nav_msgs::msg::Path path_;
+    // ---- IMU callback only ----
+    tiny_lio_core::state::ImuForwardPropagator imu_propagator_;
+
+    // ---- LiDAR callback only ----
+    tiny_lio_core::filter::LioPipeline          pipeline_;
+    std::optional<CloudLayout>                  cloud_layout_;  // detected from the first message
+    std::deque<tiny_lio_core::lidar::PointCloud> pending_scans_; // converted, waiting for IMU (oldest first)
+    std::deque<tiny_lio_core::state::ImuSample> recent_imu_;    // the IMU given to the pipeline, for ω at the scan end
+    sensor_msgs::msg::PointCloud2               cloud_msg_;     // reused between scans
 };
 
 } // namespace tiny_lio_ros

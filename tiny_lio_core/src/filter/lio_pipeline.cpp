@@ -96,13 +96,29 @@ bool LioPipeline::add_imu(const state::ImuSample& sample)
 
 ScanResult LioPipeline::process_scan(const lidar::PointCloud& scan)
 {
-    const double t_end_sec = scan_end_time_sec(scan);
-    if (!std::isfinite(t_end_sec)) {
-        ScanResult invalid;
-        invalid.status = ScanStatus::InvalidScan;
+    ScanResult invalid;
+    invalid.status     = ScanStatus::InvalidScan;
+    invalid.points_raw = scan.points.size();
+
+    // A non-finite time anywhere means the timing of the whole scan cannot be trusted: reject it before filtering (the
+    // filter would silently drop just those points).
+    if (!std::isfinite(scan_end_time_sec(scan))) {
         return invalid;
     }
-    return initialized_ ? update_with(scan, t_end_sec) : initialize_with(scan, t_end_sec);
+
+    // Range filter + decimation of the raw scan. t_end comes from what is LEFT: it is the reference time that
+    // deskew_pointcloud will use for this very cloud.
+    lidar::filter_scan(scan, params_.scan_filter, filtered_);
+    invalid.points_filtered = filtered_.points.size();
+    const double t_end_sec  = scan_end_time_sec(filtered_);
+    if (!std::isfinite(t_end_sec)) {
+        return invalid;  // nothing survived the filter
+    }
+
+    ScanResult result      = initialized_ ? update_with(filtered_, t_end_sec) : initialize_with(filtered_, t_end_sec);
+    result.points_raw      = scan.points.size();
+    result.points_filtered = filtered_.points.size();
+    return result;
 }
 
 ScanResult LioPipeline::initialize_with(const lidar::PointCloud& scan, double t_end_sec)
@@ -126,8 +142,16 @@ ScanResult LioPipeline::initialize_with(const lidar::PointCloud& scan, double t_
     initialized_    = true;
     drop_imu_before(t_end_sec);
 
-    // The robot is at rest: the scan needs no deskewing and the world frame is this pose.
-    result.points_inserted = insert_scan_in_map(scan);
+    // The robot is at rest: the scan needs no deskewing and the world frame is this pose. It is stored as if it had been
+    // deskewed (every point at t_end), then downsampled as any other scan.
+    deskewed_ = scan;
+    deskewed_.start_time_sec = t_end_sec;
+    for (lidar::Point3D& point : deskewed_.points) {
+        point.offset_time_sec = 0.0;
+    }
+    lidar::voxel_downsample(deskewed_, params_.downsample_voxel_size_m, downsampled_, downsample_scratch_);
+    result.points_downsampled = downsampled_.points.size();
+    result.points_inserted    = insert_scan_in_map(downsampled_);
     result.status          = ScanStatus::Initialized;
     result.state           = state_;
     return result;
@@ -154,10 +178,12 @@ ScanResult LioPipeline::update_with(const lidar::PointCloud& scan, double t_end_
 
     // 3. Deskew to t_end. With a single pose in the buffer (t_end == state time) there is no motion to undo, and the
     //    scan comes back as it is.
+    //    Then downsample: AFTER deskewing, so the points merged into one voxel are compared at the same instant.
     const lidar::DeskewResult deskew = lidar::deskew_pointcloud(scan, pose_buffer_, L_T_I_, deskewed_);
+    lidar::voxel_downsample(deskewed_, params_.downsample_voxel_size_m, downsampled_, downsample_scratch_);
 
     // 4. Update.
-    const IekfResult update = iekf_update(prior.state, prior.covariance, params_.I_T_L, deskewed_, map_, params_.iekf);
+    const IekfResult update = iekf_update(prior.state, prior.covariance, params_.I_T_L, downsampled_, map_, params_.iekf);
 
     // 5. Commit. From here on the filter is at t_end. (If the update failed numerically, `update` holds the prior.)
     state_          = update.state;
@@ -166,9 +192,10 @@ ScanResult LioPipeline::update_with(const lidar::PointCloud& scan, double t_end_
     imu_queue_.erase(imu_queue_.begin(), imu_queue_.begin() + static_cast<std::ptrdiff_t>(prior.first_needed));
 
     // 6. Grow the map with the updated pose.
-    result.points_inserted = insert_scan_in_map(deskewed_);
+    result.points_inserted = insert_scan_in_map(downsampled_);
 
-    result.status         = ScanStatus::Updated;
+    result.status             = ScanStatus::Updated;
+    result.points_downsampled = downsampled_.points.size();
     result.state          = state_;
     result.iterations     = update.iterations;
     result.matches        = update.matches;

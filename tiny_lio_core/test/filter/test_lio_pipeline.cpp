@@ -698,3 +698,85 @@ TEST_F(LioPipelineTest, ImuSamplesThatAreNotIncreasingOrNotFiniteAreDropped)
     EXPECT_LT((lio.state().g - Eigen::Vector3d(0.0, 0.0, -kGravity)).norm(), kTol);
     EXPECT_TRUE(lio.state().bg.allFinite());
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Preprocessing
+
+// Range filter before deskewing, voxel downsampling after it: each stage only shrinks the scan, the update and the map
+// see the downsampled points, and the accessors expose both clouds.
+TEST_F(LioPipelineTest, PreprocessingFiltersTheRawScanAndDownsamplesTheDeskewedOne)
+{
+    constexpr double kBlindM = 1.0;
+    // Well below the 1 m map voxel: a plane crossing a map voxel must keep >= kMinPointsForPlaneFit (5) points in it, or
+    // the map never fits a plane (0.5 m leaves at most ~4). PV-LIO uses 0.4 m with 1 m voxels.
+    constexpr double kVoxelM = 0.25;
+    params_.scan_filter.min_range_m = kBlindM;
+    params_.downsample_voxel_size_m = kVoxelM;
+
+    LioPipeline lio(params_);
+    feed_imu(lio, 0, kFirstScanEndIndex, kLevelAccel);
+    const PointCloud first = make_scan(rng_, 0, kFirstScanPointsPerPlane);
+    const ScanResult init  = lio.process_scan(first);
+
+    ASSERT_EQ(init.status, ScanStatus::Initialized);
+    EXPECT_EQ(init.points_raw, first.points.size());
+    EXPECT_LT(init.points_filtered, init.points_raw);          // the floor near the sensor is inside the blind zone
+    EXPECT_LT(init.points_downsampled, init.points_filtered);  // 3000 points per plane in a few hundred voxels
+    EXPECT_EQ(init.points_inserted, init.points_downsampled);
+    EXPECT_EQ(lio.deskewed_scan().points.size(), init.points_filtered);
+    EXPECT_EQ(lio.downsampled_scan().points.size(), init.points_downsampled);
+    for (const Point3D& point : lio.downsampled_scan().points) {
+        EXPECT_GE(point.xyz.norm(), kBlindM);
+    }
+
+    feed_imu(lio, kFirstScanEndIndex + 1, end_index(1), kLevelAccel);
+    const ScanResult result = lio.process_scan(make_scan(rng_, 1, kScanPointsPerPlane));
+
+    ASSERT_EQ(result.status, ScanStatus::Updated);
+    EXPECT_LT(result.points_downsampled, result.points_filtered);
+    EXPECT_GT(result.matches, 0);
+    EXPECT_LE(result.matches, static_cast<int>(result.points_downsampled));  // the update used the downsampled scan
+    EXPECT_EQ(result.points_inserted, result.points_downsampled);
+    EXPECT_TRUE(result.converged);
+    EXPECT_LT(lio.state().p.norm(), 1e-6);
+}
+
+// t_end is the latest time of the points that SURVIVE the filter: it is the reference time of the deskewing of that
+// cloud, so the propagation must end there too.
+TEST_F(LioPipelineTest, TheEndTimeIsTakenAfterTheRangeFilter)
+{
+    params_.scan_filter.min_range_m = 1.0;
+    LioPipeline lio(params_);
+    feed_imu(lio, 0, kFirstScanEndIndex, kLevelAccel);
+    ASSERT_EQ(lio.process_scan(make_scan(rng_, 0, kFirstScanPointsPerPlane)).status, ScanStatus::Initialized);
+
+    PointCloud scan = make_scan(rng_, 1, kScanPointsPerPlane);
+    scan.points.front().xyz = Eigen::Vector3d(0.3, 0.0, 0.0);  // the LAST point (offset = duration) is in the blind zone
+    double max_surviving_offset = 0.0;
+    for (std::size_t i = 1; i < scan.points.size(); ++i) {
+        if (scan.points[i].xyz.norm() >= 1.0) {
+            max_surviving_offset = std::max(max_surviving_offset, scan.points[i].offset_time_sec);
+        }
+    }
+    ASSERT_LT(max_surviving_offset, kScanDurationSecs);
+
+    feed_imu(lio, kFirstScanEndIndex + 1, end_index(1), kLevelAccel);
+    const ScanResult result = lio.process_scan(scan);
+
+    ASSERT_EQ(result.status, ScanStatus::Updated);
+    EXPECT_DOUBLE_EQ(result.time_sec, scan.start_time_sec + max_surviving_offset);
+    EXPECT_DOUBLE_EQ(lio.state_time_sec(), result.time_sec);
+    EXPECT_EQ(result.clamped_points, 0u);
+}
+
+// A scan that loses every point in the filter is invalid, and does not touch the filter.
+TEST_F(LioPipelineTest, AScanWithNothingLeftAfterTheFilterIsInvalid)
+{
+    params_.scan_filter.max_range_m = 0.5;  // every point of the scene is farther
+    LioPipeline lio(params_);
+    feed_imu(lio, 0, kFirstScanEndIndex, kLevelAccel);
+    const ScanResult result = lio.process_scan(make_scan(rng_, 0, kScanPointsPerPlane));
+    EXPECT_EQ(result.status, ScanStatus::InvalidScan);
+    EXPECT_EQ(result.points_filtered, 0u);
+    EXPECT_FALSE(lio.initialized());
+}
