@@ -70,7 +70,7 @@ field:
 
 | LiDAR | Time field | Meaning |
 |---|---|---|
-| Ouster | `t` | ns since the header stamp |
+| Ouster | `t` | ns since the header stamp; s if `t` is a float (e.g. MVSim's simulated Ouster) |
 | Velodyne | `time` | s since the header stamp (negative offsets are fine) |
 | Hesai, RoboSense | `timestamp` | absolute time (unit detected from its magnitude) |
 | Livox (`PointCloud2` only, not `CustomMsg`) | `timestamp` or `offset_time` | absolute time, or ns since the stamp |
@@ -94,6 +94,21 @@ Both odometries describe the IMU:
     colcon build --packages-up-to tiny_lio_ros
     ./build/tiny_lio_core/<test_name>      # or: cd build/tiny_lio_core && ctest
     cd build/tiny_lio_ros && ctest -R "test_cloud_conversion|test_msg_conversion"
+
+## Results
+
+| Dataset | Sequence | Sensors | Duration / path | ATE RMSE | ATE max | Time per scan (p50 / p95) | Config |
+|---|---|---|---|---|---|---|---|
+| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.055 m | 0.134 m | 34 / 57 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+
+How these numbers are obtained:
+- **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).
+  The estimate (IMU poses from `odometry`) is moved to the ground-truth frame with the static extrinsic, and matched
+  to the ground truth by timestamp.
+- **Time per scan** is the wall time of one `LioPipeline::process_scan` call: preprocessing, propagation, deskew,
+  IEKF update and map insertion. It was measured during a real-time (1×) bag replay on an AMD Ryzen 7 7745HX
+  (Release build).
+- One run per sequence. The IMU noise densities were measured on the same bag (static start), see the config.
 
 ## Status and limitations
 - The map never shrinks: VoxelMap has no point removal.
@@ -122,5 +137,16 @@ Both odometries describe the IMU:
       archivePrefix={arXiv},
       primaryClass={cs.RO},
       url={https://arxiv.org/abs/2109.07082}, 
+}
+```
+
+```bibtex
+@misc{gomezespinosa2026mvsim,
+  title         = {A Simulated {LiDAR}-Inertial Odometry Benchmark with Exact Trajectory and Map Ground Truth},
+  author        = {G{\'o}mez-Espinosa, Ana and Torres-Moreno, Jos{\'e} Luis and Blanco-Claraco, Jos{\'e} Luis},
+  year          = {2026},
+  eprint        = {2611.35334},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.RO}
 }
 ```
