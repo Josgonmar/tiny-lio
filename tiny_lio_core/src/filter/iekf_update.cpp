@@ -22,7 +22,7 @@ IekfResult iekf_update(
         const map::VoxelMap&     map,
         const IekfParams&        params) noexcept
 {
-    IekfResult result;          // all fields have defaults, ok = false
+    IekfResult result;           // all fields have defaults, ok = false
     result.state      = x_prior; // so an early return still hands back something sensible
     result.covariance = P;       // ... and no information added: the prior covariance, unchanged
 
@@ -88,12 +88,12 @@ IekfResult iekf_update(
         // The returned state is x_k ⊞ s, so the error has to be expressed in ITS tangent space: e = T (u − s), with
         // T = blkdiag(J_r(s_θ), I₁₅) (BCH on the rotation, additive on the rest). T is the RIGHT Jacobian (rjac), not
         // its inverse like in prior_jacobian.
-        const manif::SO3Tangentd step_rotation = last_step.segment<3>(state::State::Idx::R);
-        state::State::Cov        T             = state::State::Cov::Identity();
+        const manif::SO3Tangentd step_rotation                    = last_step.segment<3>(state::State::Idx::R);
+        state::State::Cov        T                                = state::State::Cov::Identity();
         T.block<3, 3>(state::State::Idx::R, state::State::Idx::R) = step_rotation.rjac();
 
-        // T A⁻¹ Tᵀ is symmetric positive definite up to rounding: symmetrize so that later factorizations see an exactly
-        // symmetric matrix.
+        // T A⁻¹ Tᵀ is symmetric positive definite up to rounding: symmetrize so that later factorizations see an
+        // exactly symmetric matrix.
         const state::State::Cov transported = T * A_inv * T.transpose();
         result.covariance                   = 0.5 * (transported + transported.transpose());
     }

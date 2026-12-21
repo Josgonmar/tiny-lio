@@ -294,6 +294,8 @@ class LioPipelineMotionTest : public ::testing::Test
     {
         I_T_L_  = nontrivial_extrinsics();
         params_ = default_lio_params(I_T_L_, kImuPeriodSecs);
+        params_.scan_filter             = {};  // no preprocessing: the tests count points
+        params_.downsample_voxel_size_m = 0.0;
         // The robot is at rest and known to be at rest during the initialization: its velocity is known to ~1 cm/s, not to the 1 m/s
         // of PV-LIO's P_0. (With 1 m/s the prior says nothing about the position after a scan and the LiDAR dominates alone.)
         params_.initial_covariance.block<3, 3>(State::Idx::V, State::Idx::V).diagonal().setConstant(1e-4);
@@ -401,7 +403,9 @@ TEST_F(LioPipelineMotionTest, TheMapBuiltWhileMovingLiesOnThePlanesOfTheScene)
 TEST(LioPipelineMotionStandalone, AnImuSampleThatStraddlesTwoScansServesBothOfThem)
 {
     constexpr double kFirstEndSecs = kFirstScanStartSecs + kScanDurationSecs;  // end of the first scan (initialization)
-    const LioParams  params        = default_lio_params(Eigen::Isometry3d::Identity(), kImuPeriodSecs);
+    LioParams params = default_lio_params(Eigen::Isometry3d::Identity(), kImuPeriodSecs);
+    params.scan_filter             = {};  // no preprocessing: the scans are beyond the default max range
+    params.downsample_voxel_size_m = 0.0;
 
     // Level, no rotation (gyro = its bias = 0), and a forward acceleration that is different in every sample after the
     // first scan: ax_k = 0.5 + 0.1 (k mod 7) [m/s²].

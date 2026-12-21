@@ -1,8 +1,7 @@
 #pragma once
 
-#include <vector>
-
 #include <Eigen/Dense>
+#include <vector>
 
 #include "tiny_lio_core/filter/scan_linearization.hpp"
 #include "tiny_lio_core/lidar/point_cloud.hpp"
@@ -45,11 +44,11 @@ namespace tiny_lio_core::filter {
 //
 // Not noexcept: reserve() can throw. Nothing inside the per-point loop allocates.
 void scan_to_map_points(
-        const state::State&                  state,
-        const Eigen::Matrix<double, 6, 6>&   pose_covariance,
-        const Eigen::Isometry3d&             I_T_L,
-        const lidar::PointCloud&             scan,
-        const LinearizationParams&           params,
-        std::vector<map::MapPoint>&          out);
+        const state::State&                state,
+        const Eigen::Matrix<double, 6, 6>& pose_covariance,
+        const Eigen::Isometry3d&           I_T_L,
+        const lidar::PointCloud&           scan,
+        const LinearizationParams&         params,
+        std::vector<map::MapPoint>&        out);
 
 } // namespace tiny_lio_core::filter

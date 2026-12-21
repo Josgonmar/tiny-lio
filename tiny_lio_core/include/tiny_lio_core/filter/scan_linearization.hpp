@@ -12,11 +12,12 @@
 namespace tiny_lio_core::filter {
 
 // Parameters of the per-iterate linearization.
-struct LinearizationParams {
-    lidar::SensorSigmas sigmas;                // ranging model of the sensor, see point_covariance.hpp
-    map::GateParams     gates;                 // distance and patch gates of the point-plane matches
-    double              min_range_m = 0.1;     // points closer than this [m] are skipped: point_covariance needs
-                                               // |p_L| > 0. Real filtering belongs to the preprocessing.
+struct LinearizationParams
+{
+    lidar::SensorSigmas sigmas;            // ranging model of the sensor, see point_covariance.hpp
+    map::GateParams     gates;             // distance and patch gates of the point-plane matches
+    double              min_range_m = 0.1; // points closer than this [m] are skipped: point_covariance needs
+                                           // |p_L| > 0. Real filtering belongs to the preprocessing.
 };
 
 // Linearizes the measurement model at the iterate x_k: for every point of the deskewed scan, finds its plane in the
@@ -43,11 +44,11 @@ struct LinearizationParams {
 // Allocation-free (fixed-size Eigen only); points are independent, so a later version can split the loop over
 // threads (each with its own accumulator, summed at the end) once we have measured that it is needed.
 void accumulate_scan_matches(
-        const state::State&         x_k,
-        const Eigen::Isometry3d&    I_T_L,
-        const lidar::PointCloud&    scan,
-        const map::VoxelMap&        map,
-        const LinearizationParams&  params,
-        MeasurementAccumulator&     accumulator) noexcept;
+        const state::State&        x_k,
+        const Eigen::Isometry3d&   I_T_L,
+        const lidar::PointCloud&   scan,
+        const map::VoxelMap&       map,
+        const LinearizationParams& params,
+        MeasurementAccumulator&    accumulator) noexcept;
 
 } // namespace tiny_lio_core::filter

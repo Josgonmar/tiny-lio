@@ -53,6 +53,13 @@ tiny_lio_node:
       min_samples: 10              # IMU samples in the window at least
       gravity_m_s2: 9.81           # [m/s^2] expected |accel| at rest
       gravity_tolerance_m_s2: 1.0  # [m/s^2] reject the window if | |accel| - gravity | exceeds this
+                                   # P_0: initial variances of the state, all > 0
+      rotation_variance_rad2: 1.0e-6      # [rad^2]     small: the first pose defines the odom frame
+      position_variance_m2: 1.0e-6        # [m^2]
+      velocity_variance_m2_s2: 1.0        # [(m/s)^2]
+      gyro_bias_variance_rad2_s2: 1.0e-4  # [(rad/s)^2]
+      accel_bias_variance_m2_s4: 1.0e-3   # [(m/s^2)^2]
+      gravity_variance_m2_s4: 1.0e-5      # [(m/s^2)^2]
 
     map:                           # VoxelMap
       voxel_size_m: 1.0            # [m] root voxel side (voxel_size)

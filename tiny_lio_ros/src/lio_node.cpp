@@ -34,6 +34,7 @@ constexpr int    kThrottleMs           = 2000; // period of the throttled warnin
 constexpr int    kFewMatchesWarning    = 30;   // fewer point-plane matches than this: the update is mostly the prior
 constexpr double kMaxScanDurationSecs  = 1.0;  // a longer scan means the time field was misread [s]
 constexpr double kRotationOrthoTol     = 1e-6; // |RᵀR − I| allowed in the extrinsic rotation [-]
+constexpr double kNominalImuPeriodSecs = 1.0 / 200.0; // IMU rate assumed by the DEFAULT noise densities [s]
 
 // ---------------------------------------------------------------- parameters
 
@@ -67,6 +68,16 @@ Eigen::Isometry3d declare_extrinsics(rclcpp::Node& node)
     return I_T_L;
 }
 
+// Declares one parameter for the 3×3 block of `cov` that starts at (index, index), taken as isotropic (value · I). The
+// default is the value the block already holds, so it is written only in default_lio_params.
+template <int Size>
+void declare_isotropic_block(rclcpp::Node& node, const std::string& name, int index,
+                             Eigen::Matrix<double, Size, Size>& cov, const std::string& description)
+{
+    const double value = declare<double>(node, name, cov(index, index), description);
+    cov.template block<3, 3>(index, index).diagonal().setConstant(value);
+}
+
 NodeParams declare_params(rclcpp::Node& node)
 {
     NodeParams p;
@@ -87,30 +98,33 @@ NodeParams declare_params(rclcpp::Node& node)
     p.tf_at_imu_rate            = declare<bool>(node, "publish.tf_at_imu_rate", true, "TF from the IMU-rate odometry");
     p.publish_registered_cloud  = declare<bool>(node, "publish.registered_cloud", true, "publish cloud_registered");
 
-    // The filter. Start from the PV-LIO values (default_lio_params) and override what is exposed.
+    // The filter. Every fallback below is read from default_lio_params: do not write a default value here.
     core::filter::LioParams& lio = p.lio;
-    lio = core::filter::default_lio_params(declare_extrinsics(node), /*imu_period_secs, unused: Q is set below*/ 1.0);
+    lio = core::filter::default_lio_params(declare_extrinsics(node), kNominalImuPeriodSecs);
 
-    lio.scan_filter.min_range_m  = declare<double>(node, "preprocess.min_range_m", 1.0, "blind distance [m]");
-    lio.scan_filter.max_range_m  = declare<double>(node, "preprocess.max_range_m", 100.0, "max range [m]");
-    lio.scan_filter.keep_every_n = declare<int>(node, "preprocess.keep_every_n", 1, "keep 1 of every N raw points");
-    lio.downsample_voxel_size_m  = declare<double>(node, "preprocess.voxel_size_m", 0.4,
+    lio.scan_filter.min_range_m  = declare<double>(node, "preprocess.min_range_m", lio.scan_filter.min_range_m,
+                                                   "blind distance [m]");
+    lio.scan_filter.max_range_m  = declare<double>(node, "preprocess.max_range_m", lio.scan_filter.max_range_m,
+                                                   "max range [m]");
+    lio.scan_filter.keep_every_n = declare<int>(node, "preprocess.keep_every_n", lio.scan_filter.keep_every_n,
+                                                "keep 1 of every N raw points");
+    lio.downsample_voxel_size_m  = declare<double>(node, "preprocess.voxel_size_m", lio.downsample_voxel_size_m,
                                                    "downsampling of the deskewed scan [m], <= 0 disables it");
 
-    lio.iekf.linearization.sigmas.range_m     = declare<double>(node, "sensor.range_sigma_m", 0.04, "sigma_r [m]");
-    lio.iekf.linearization.sigmas.bearing_rad = kDegToRad * declare<double>(node, "sensor.bearing_sigma_deg", 0.1,
-                                                                           "sigma_theta [deg]");
+    core::lidar::SensorSigmas& sigmas = lio.iekf.linearization.sigmas;
+    sigmas.range_m     = declare<double>(node, "sensor.range_sigma_m", sigmas.range_m, "sigma_r [m]");
+    sigmas.bearing_rad = kDegToRad * declare<double>(node, "sensor.bearing_sigma_deg", sigmas.bearing_rad / kDegToRad,
+                                                     "sigma_theta [deg]");
 
     using core::state::NoiseIdx;
-    const double gyro  = declare<double>(node, "noise.gyro_density", 2.5e-4, "gyro noise density [(rad/s)^2 s]");
-    const double accel = declare<double>(node, "noise.accel_density", 1.0e-3, "accel noise density [(m/s^2)^2 s]");
-    const double bg    = declare<double>(node, "noise.gyro_bias_density", 1.33e-6, "gyro bias random walk [(rad/s)^2/s]");
-    const double ba    = declare<double>(node, "noise.accel_bias_density", 2.15e-5, "accel bias random walk [(m/s^2)^2/s]");
-    lio.noise_density_cov.setZero();
-    lio.noise_density_cov.block<3, 3>(NoiseIdx::NG, NoiseIdx::NG).diagonal().setConstant(gyro);
-    lio.noise_density_cov.block<3, 3>(NoiseIdx::NA, NoiseIdx::NA).diagonal().setConstant(accel);
-    lio.noise_density_cov.block<3, 3>(NoiseIdx::NBG, NoiseIdx::NBG).diagonal().setConstant(bg);
-    lio.noise_density_cov.block<3, 3>(NoiseIdx::NBA, NoiseIdx::NBA).diagonal().setConstant(ba);
+    declare_isotropic_block(node, "noise.gyro_density", NoiseIdx::NG, lio.noise_density_cov,
+                            "gyro noise density [(rad/s)^2 s]");
+    declare_isotropic_block(node, "noise.accel_density", NoiseIdx::NA, lio.noise_density_cov,
+                            "accel noise density [(m/s^2)^2 s]");
+    declare_isotropic_block(node, "noise.gyro_bias_density", NoiseIdx::NBG, lio.noise_density_cov,
+                            "gyro bias random walk [(rad/s)^2/s]");
+    declare_isotropic_block(node, "noise.accel_bias_density", NoiseIdx::NBA, lio.noise_density_cov,
+                            "accel bias random walk [(m/s^2)^2/s]");
 
     lio.iekf.max_iterations         = declare<int>(node, "iekf.max_iterations", lio.iekf.max_iterations, "GN steps");
     lio.iekf.rotation_tolerance_rad = declare<double>(node, "iekf.rotation_tolerance_rad", lio.iekf.rotation_tolerance_rad,
@@ -129,6 +143,24 @@ NodeParams declare_params(rclcpp::Node& node)
                                                            lio.static_init.nominal_gravity_m_s2, "[m/s^2]");
     lio.static_init.gravity_tolerance_m_s2 = declare<double>(node, "init.gravity_tolerance_m_s2",
                                                              lio.static_init.gravity_tolerance_m_s2, "[m/s^2]");
+
+    using Idx = core::state::State::Idx;
+    declare_isotropic_block(node, "init.rotation_variance_rad2", Idx::R, lio.initial_covariance,
+                            "P_0, rotation [rad^2]");
+    declare_isotropic_block(node, "init.position_variance_m2", Idx::P, lio.initial_covariance, "P_0, position [m^2]");
+    declare_isotropic_block(node, "init.velocity_variance_m2_s2", Idx::V, lio.initial_covariance,
+                            "P_0, velocity [(m/s)^2]");
+    declare_isotropic_block(node, "init.gyro_bias_variance_rad2_s2", Idx::BG, lio.initial_covariance,
+                            "P_0, gyro bias [(rad/s)^2]");
+    declare_isotropic_block(node, "init.accel_bias_variance_m2_s4", Idx::BA, lio.initial_covariance,
+                            "P_0, accel bias [(m/s^2)^2]");
+    declare_isotropic_block(node, "init.gravity_variance_m2_s4", Idx::G, lio.initial_covariance,
+                            "P_0, gravity [(m/s^2)^2]");
+    // P_0 is diagonal: it is positive definite, as the IEKF update requires, when every variance is positive.
+    const Eigen::Matrix<double, core::state::State::DOF, 1> variances = lio.initial_covariance.diagonal();
+    if (!variances.allFinite() || variances.minCoeff() <= 0.0) {
+        throw std::invalid_argument("the initial variances (init.*_variance_*) must be finite and > 0");
+    }
 
     lio.map.voxel_size_m = declare<double>(node, "map.voxel_size_m", lio.map.voxel_size_m, "root voxel side [m]");
     lio.map.max_layer    = declare<int>(node, "map.max_layer", lio.map.max_layer, "deepest octree layer [-]");

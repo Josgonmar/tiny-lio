@@ -115,6 +115,8 @@ class LioPipelineTest : public ::testing::Test
     void SetUp() override
     {
         params_ = default_lio_params(Eigen::Isometry3d::Identity(), 1.0 / kImuRateHz);
+        params_.scan_filter             = {};  // no preprocessing: the tests count points, those that need it set it
+        params_.downsample_voxel_size_m = 0.0;
         rng_.seed(kSeed);
     }
 
@@ -143,11 +145,16 @@ class LioPipelineTest : public ::testing::Test
 // ---------------------------------------------------------------------------------------------------------------------
 // The parameters
 
-// The defaults are PV-LIO's, in our conventions, and a P_0 that the filter accepts.
+// The defaults are PV-LIO's, in our conventions (and our range limits), with a P_0 that the filter accepts.
 TEST(LioParamsTest, TheDefaultsAreThePvLioValuesInOurConventions)
 {
     constexpr double kImuPeriodSecs = 0.005;
     const LioParams  params         = default_lio_params(Eigen::Isometry3d::Identity(), kImuPeriodSecs);
+
+    EXPECT_DOUBLE_EQ(params.scan_filter.min_range_m, 1.5);
+    EXPECT_DOUBLE_EQ(params.scan_filter.max_range_m, 60.0);
+    EXPECT_EQ(params.scan_filter.keep_every_n, 1);
+    EXPECT_DOUBLE_EQ(params.downsample_voxel_size_m, 0.4);
 
     EXPECT_DOUBLE_EQ(params.iekf.linearization.sigmas.range_m, 0.04);
     EXPECT_NEAR(params.iekf.linearization.sigmas.bearing_rad, 0.1 * M_PI / 180.0, 1e-15);  // 0.1° in rad
@@ -483,6 +490,8 @@ TEST_F(LioPipelineTest, NonTrivialExtrinsicsAreUsedConsistentlyForTheMapAndTheMa
     I_T_L.linear()          = Eigen::AngleAxisd(0.4, Eigen::Vector3d(0.0, 1.0, 1.0).normalized()).toRotationMatrix();
     I_T_L.translation()     = Eigen::Vector3d(0.1, -0.05, 0.2);
     params_                 = default_lio_params(I_T_L, 1.0 / kImuRateHz);
+    params_.scan_filter             = {};  // no preprocessing: the tests count points, those that need it set it
+    params_.downsample_voxel_size_m = 0.0;
 
     LioPipeline lio = initialized_pipeline();
     feed_imu(lio, kFirstScanEndIndex + 1, end_index(1), kLevelAccel);
