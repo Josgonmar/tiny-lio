@@ -124,6 +124,18 @@ TEST(DetectCloudLayoutTest, Ouster)
     EXPECT_DOUBLE_EQ(layout.time_scale_to_sec, 1e-9);
 }
 
+TEST(DetectCloudLayoutTest, FloatTIsInSeconds)
+{
+    // MVSim's simulated Ouster: same "t" name, but float32 seconds instead of uint32 ns.
+    const std::vector<std::pair<std::string, std::uint8_t>> mvsim_fields = {
+            {"x", PointField::FLOAT32}, {"y", PointField::FLOAT32},  {"z", PointField::FLOAT32},
+            {"t", PointField::FLOAT32}, {"ring", PointField::UINT16}};
+    const CloudLayout layout = detect_or_fail(make_cloud(mvsim_fields, {{1, 2, 3, 0.05, 0}}, 10.0));
+    EXPECT_EQ(layout.time_field_name, "t");
+    EXPECT_FALSE(layout.time_is_absolute);
+    EXPECT_DOUBLE_EQ(layout.time_scale_to_sec, 1.0);
+}
+
 TEST(DetectCloudLayoutTest, Velodyne)
 {
     const CloudLayout layout = detect_or_fail(make_cloud(kVelodyneFields, {{1, 2, 3, 0, 0, 0}}, 10.0));

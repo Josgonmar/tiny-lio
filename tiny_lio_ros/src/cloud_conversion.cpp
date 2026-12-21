@@ -140,7 +140,8 @@ std::optional<CloudLayout> detect_cloud_layout(const sensor_msgs::msg::PointClou
         layout.time              = accessor(*t);
         layout.time_field_name   = "t";
         layout.time_is_absolute  = false;
-        layout.time_scale_to_sec = kNsToSec;
+        // Ouster publishes an integer in ns; simulators with the same layout (e.g. MVSim) a float in s.
+        layout.time_scale_to_sec = is_integer(t->datatype) ? kNsToSec : 1.0;
     } else if (const PointField* time = find_field(msg, "time")) {
         layout.type              = LidarType::Velodyne;
         layout.time              = accessor(*time);

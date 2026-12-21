@@ -1,0 +1,79 @@
+# MVSim SLAM benchmark, office/walk (bag: mvsim_slam_bench/office_walk_bag).
+#   Simulated Ouster OS1-32, rolling shutter, 10 Hz, ~32k points/scan, ranges 0.6-56 m (median ~4 m: indoor).
+#   IMU at 200 Hz, accel in m/s^2. Robot STILL for the first ~2.7 s; both topics start at t = 100.0 s.
+#   Ground truth: /ground_truth (map -> base_link) and mvsim_slam_bench/office/walk/gt_200hz.tum.
+#
+#   ros2 launch tiny_lio_ros tiny_lio.launch.py config:=$(ros2 pkg prefix tiny_lio_ros)/share/tiny_lio_ros/config/mvsim_office_walk.yaml
+#   ros2 bag play mvsim_slam_bench/office_walk_bag --clock
+tiny_lio_node:
+  ros__parameters:
+    topics:
+      imu: "/imu1/imu"
+      lidar: "/lidar1/points"      # fields x y z t ring instance label; "t" is float32 SECONDS from the stamp
+    frames:
+      odom: "odom"                 # same name as MVSim's wheel odometry root (bag /tf: odom -> base_link), so RViz's
+                                   # fixed frame works. The two origins differ: ours is the IMU at init (0.45 m up)
+      imu: "lio_imu"               # NOT "imu1": the bag's /tf_static already gives imu1 the parent base_link
+
+    imu:
+      accel_scale: 1.0             # |accel| at rest = 9.81: already m/s^2
+      history_secs: 1.0
+
+    sync:
+      imu_wait_timeout_secs: 0.1
+      max_pending_scans: 5
+
+    preprocess:
+      min_range_m: 0.5             # no self-hits in the simulation; office walls/people come as close as ~0.6 m
+      max_range_m: 60.0            # sim max seen: 56 m
+      keep_every_n: 1
+      voxel_size_m: 0.25           # = map.voxel_size_m / 2 (indoor: finer than the outdoor default)
+
+    extrinsic:                     # from /tf_static: base_link -> imu1 t = (0.05, -0.03, 0.45), base_link -> lidar1
+                                   # t = (0, 0, 0.75), both rotations identity. I_t_L = t_lidar1 - t_imu1
+      I_t_L: [-0.05, 0.03, 0.30]   # [m]
+      I_R_L: [1.0, 0.0, 0.0,
+              0.0, 1.0, 0.0,
+              0.0, 0.0, 1.0]
+
+    sensor:                        # simulator settings (office/walk/os1_32-real-rolling.errors.json):
+                                   #   range std 0.016 m + 0.0008 m/m, bias std 0.002 m, beam divergence 0.20 deg,
+                                   #   elevation jitter 0.037 deg
+      range_sigma_m: 0.02          # [m]   0.016 + 0.0008 * 4 m (median range) ~ 0.02
+      bearing_sigma_deg: 0.1       # [deg] half of the 0.2 deg divergence
+
+    noise:                         # Measured on the bag's static window (100.0-101.0 s), per-sample std at 200 Hz:
+                                   #   gyro 0.0035 rad/s  -> density 1.2e-5 / 200 = 6.2e-8
+                                   #   accel 0.032 m/s^2  -> density 1.0e-3 / 200 = 5.1e-6
+                                   # Used x10 (variance) as margin for integration/model errors.
+      gyro_density: 6.0e-7         # [(rad/s)^2 s]
+      accel_density: 5.0e-5        # [(m/s^2)^2 s]
+                                   # Bias drift vs ground truth (gyro z - GT yaw rate) is < 3e-4 rad/s over the bag.
+      gyro_bias_density: 1.0e-8    # [(rad/s)^2 / s]  -> 1e-3 rad/s std after 100 s
+      accel_bias_density: 1.0e-6   # [(m/s^2)^2 / s]  -> 0.01 m/s^2 std after 100 s
+
+    iekf:
+      max_iterations: 4
+      rotation_tolerance_rad: 0.001
+      position_tolerance_m: 0.001
+      distance_gate_sigmas: 3.0
+      patch_gate_sigmas: 3.0
+
+    init:                          # the first scan (100.0-100.1 s) ends the window: only ~21 IMU samples exist before it
+      window_secs: 0.5
+      min_samples: 10
+      gravity_m_s2: 9.81           # measured 9.81 at rest
+      gravity_tolerance_m_s2: 1.0
+
+    map:
+      voxel_size_m: 0.5            # indoor: rooms and corridors of a few metres
+      max_layer: 3                 # smallest leaf 0.5 / 2^3 = 6.25 cm (still above the ~3.5 cm plane-fit floor)
+      max_normal_variance_m2: 0.01
+      in_plane_fraction: 0.1
+      max_points_per_node: 1000
+
+    publish:
+      imu_rate_odometry: true
+      tf: true
+      tf_at_imu_rate: true
+      registered_cloud: true

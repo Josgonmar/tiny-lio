@@ -17,6 +17,7 @@ namespace tiny_lio_ros {
 //
 //   type              time field     type      unit  relative to            other fields that identify it
 //   Ouster            "t"            uint32    ns    header.stamp           reflectivity, ambient, range
+//                     "t"            float32   s     header.stamp           ring        (MVSim simulated Ouster)
 //   Velodyne          "time"         float32   s     header.stamp (*)       ring
 //   HesaiOrRobosense  "timestamp"    float64   s     absolute (epoch)       ring        (same layout: indistinguishable)
 //   Livox             "timestamp"    float64   ns    absolute (epoch)       tag, line   (livox_ros_driver2, PointCloud2)
