@@ -73,3 +73,6 @@ tiny_lio_node:
       tf: true                     # odom -> imu
       tf_at_imu_rate: true         # true: TF from odometry/imu (smooth); false: from odometry (LiDAR rate)
       registered_cloud: true       # cloud_registered: the deskewed scan in the odom frame (only if subscribed)
+
+    dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
+      rate_hz: 1.0                 # [Hz] redraws per second

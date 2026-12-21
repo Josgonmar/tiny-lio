@@ -44,12 +44,21 @@ target_link_libraries(tiny_lio_ros_conversions PUBLIC
   ${geometry_msgs_TARGETS}
 )
 
+# Terminal dashboard: collects numbers and formats text, without a node.
+add_library(tiny_lio_ros_dashboard STATIC
+  src/dashboard.cpp
+)
+target_link_libraries(tiny_lio_ros_dashboard PUBLIC
+  tiny_lio_ros_conversions
+)
+
 add_executable(tiny_lio_node
   src/main.cpp
   src/lio_node.cpp
 )
 target_link_libraries(tiny_lio_node
   tiny_lio_ros_conversions
+  tiny_lio_ros_dashboard
   rclcpp::rclcpp
   tf2_ros::tf2_ros
   ${rcl_interfaces_TARGETS}

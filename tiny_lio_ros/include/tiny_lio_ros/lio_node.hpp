@@ -19,6 +19,7 @@
 #include "tiny_lio_core/state/imu_forward_propagator.hpp"
 #include "tiny_lio_core/state/state.hpp"
 #include "tiny_lio_ros/cloud_conversion.hpp"
+#include "tiny_lio_ros/dashboard.hpp"
 
 namespace tiny_lio_ros {
 
@@ -39,6 +40,9 @@ struct NodeParams
     bool publish_tf                = true;
     bool tf_at_imu_rate            = true; // TF from the IMU-rate prediction (smooth) or from the LiDAR updates
     bool publish_registered_cloud  = true;
+
+    bool   dashboard_enabled = false; // draw the state and the performance of the node in the terminal (stdout)
+    double dashboard_rate_hz = 4.0;   // redraws per second
 
     tiny_lio_core::filter::LioParams lio;
 };
@@ -75,8 +79,12 @@ class TinyLioNode : public rclcpp::Node
     void imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg);
     void lidar_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
 
+    // Dashboard: its timer, and a warning for its "last warning" line. Both do nothing when it is disabled.
+    void draw_dashboard();
+    void note_warning(const std::string& text);
+
     // LiDAR callback only.
-    void process_pending_scans();
+    bool process_pending_scans(); // true if at least one scan was initialized or updated
     void handle_result(const tiny_lio_core::filter::ScanResult& result, double processing_ms);
     void publish_lidar_rate_outputs();
     Eigen::Vector3d gyro_at(double time_sec) const;
@@ -93,6 +101,9 @@ class TinyLioNode : public rclcpp::Node
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr          odom_imu_pub_; // IMU rate (prediction)
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr    cloud_pub_;
     std::unique_ptr<tf2_ros::TransformBroadcaster>                 tf_broadcaster_;
+
+    std::unique_ptr<Dashboard>   dashboard_; // null when disabled. Thread-safe
+    rclcpp::TimerBase::SharedPtr dashboard_timer_;
 
     // ---- Shared between the callbacks: guarded by shared_mutex_ ----
     std::mutex                             shared_mutex_;

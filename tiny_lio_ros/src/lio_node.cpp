@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -35,6 +36,12 @@ constexpr int    kFewMatchesWarning    = 30;   // fewer point-plane matches than
 constexpr double kMaxScanDurationSecs  = 1.0;  // a longer scan means the time field was misread [s]
 constexpr double kRotationOrthoTol     = 1e-6; // |RᵀR − I| allowed in the extrinsic rotation [-]
 constexpr double kNominalImuPeriodSecs = 1.0 / 200.0; // IMU rate assumed by the DEFAULT noise densities [s]
+
+// Monotonic wall clock [s], for the dashboard.
+double steady_seconds()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 // ---------------------------------------------------------------- parameters
 
@@ -97,6 +104,12 @@ NodeParams declare_params(rclcpp::Node& node)
     p.publish_tf                = declare<bool>(node, "publish.tf", true, "broadcast odom -> imu");
     p.tf_at_imu_rate            = declare<bool>(node, "publish.tf_at_imu_rate", true, "TF from the IMU-rate odometry");
     p.publish_registered_cloud  = declare<bool>(node, "publish.registered_cloud", true, "publish cloud_registered");
+
+    p.dashboard_enabled = declare<bool>(node, "dashboard.enabled", false, "draw the terminal dashboard");
+    p.dashboard_rate_hz = declare<double>(node, "dashboard.rate_hz", 4.0, "redraws of the dashboard per second [Hz]");
+    if (!(p.dashboard_rate_hz > 0.0)) {
+        throw std::invalid_argument("dashboard.rate_hz must be > 0");
+    }
 
     // The filter. Every fallback below is read from default_lio_params: do not write a default value here.
     core::filter::LioParams& lio = p.lio;
@@ -222,6 +235,31 @@ TinyLioNode::TinyLioNode(const rclcpp::NodeOptions& options)
                 params_.lidar_topic.c_str(), params_.odom_frame.c_str(), params_.imu_frame.c_str());
     RCLCPP_INFO(get_logger(), "keep the sensor STILL for the first %.2f s: the first scan initializes the filter",
                 params_.lio.static_init.window_secs);
+
+    if (params_.dashboard_enabled) {
+        dashboard_ = std::make_unique<Dashboard>();
+        std::fputs("\x1b[2J\n", stdout); // clear the terminal once; every frame then overwrites the previous one
+        dashboard_timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / params_.dashboard_rate_hz),
+                                             [this] { draw_dashboard(); });
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ dashboard
+
+void TinyLioNode::draw_dashboard()
+{
+    const double now = steady_seconds();
+    dashboard_->add_process_sample(now, process_cpu_seconds(), process_memory_mb());
+    const std::string frame = dashboard_->render(now);
+    std::fwrite(frame.data(), 1, frame.size(), stdout);
+    std::fflush(stdout);
+}
+
+void TinyLioNode::note_warning(const std::string& text)
+{
+    if (dashboard_) {
+        dashboard_->add_warning(text, steady_seconds());
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ IMU callback
@@ -231,6 +269,10 @@ void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg)
     const core::state::ImuSample sample = from_ros_imu(*msg, params_.accel_scale);
     if (!std::isfinite(sample.timestamp_sec) || !sample.accel.allFinite() || !sample.gyro.allFinite()) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "IMU sample with non-finite values dropped");
+        note_warning("IMU sample with non-finite values");
+        if (dashboard_) {
+            dashboard_->count_dropped_imu();
+        }
         return;
     }
 
@@ -241,6 +283,10 @@ void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg)
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
                                  "IMU sample at %.6f s is not newer than the previous one (%.6f s): dropped",
                                  sample.timestamp_sec, latest_imu_time_sec_);
+            note_warning("IMU sample out of order");
+            if (dashboard_) {
+                dashboard_->count_dropped_imu();
+            }
             return;
         }
         imu_for_pipeline_.push_back(sample);
@@ -248,6 +294,9 @@ void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg)
         posterior.swap(posterior_for_imu_);
     }
     imu_arrived_.notify_one();
+    if (dashboard_) {
+        dashboard_->add_imu(sample.timestamp_sec, steady_seconds());
+    }
 
     // From here on, only objects that this callback owns.
     if (posterior) {
@@ -271,12 +320,18 @@ void TinyLioNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg)
 
 void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg)
 {
+    const double callback_start_sec = steady_seconds();
+    if (dashboard_) {
+        dashboard_->add_lidar(to_seconds(msg->header.stamp), callback_start_sec);
+    }
+
     std::string error;
     if (!cloud_layout_) {
         cloud_layout_ = detect_cloud_layout(*msg, error);
         if (!cloud_layout_) {
             RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "cannot read the LiDAR cloud: %s",
                                   error.c_str());
+            note_warning("cannot read the LiDAR cloud: " + error);
             return;
         }
         RCLCPP_INFO(get_logger(), "LiDAR detected: %s (time field '%s', %s, x%g to seconds)",
@@ -288,16 +343,25 @@ void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShare
     core::lidar::PointCloud scan;
     if (!from_ros_cloud(*msg, *cloud_layout_, scan, error)) {
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "LiDAR cloud dropped: %s", error.c_str());
+        note_warning("LiDAR cloud dropped: " + error);
+        if (dashboard_) {
+            dashboard_->count_dropped_scan();
+        }
         return;
     }
     if (scan.points.empty()) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "LiDAR cloud without valid points dropped");
+        note_warning("LiDAR cloud without valid points");
+        if (dashboard_) {
+            dashboard_->count_dropped_scan();
+        }
         return;
     }
     const double duration_secs = scan_end_time_sec(scan) - scan.start_time_sec;
     if (duration_secs > kMaxScanDurationSecs) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
                              "scan lasts %.3f s: the per-point time field is probably misread", duration_secs);
+        note_warning("scan too long: the per-point time field is probably misread");
     }
 
     pending_scans_.push_back(std::move(scan));
@@ -309,6 +373,10 @@ void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShare
         if (pipeline_.initialized()) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
                                  "more than %zu scans waiting for IMU: the oldest one was dropped", max_pending);
+            note_warning("IMU is late: a scan was dropped");
+            if (dashboard_) {
+                dashboard_->count_dropped_scan();
+            }
         }
     }
 
@@ -316,10 +384,13 @@ void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShare
     // wait runs in this callback's own thread: the IMU callback keeps running meanwhile.
     const double             needed_sec = scan_end_time_sec(pending_scans_.front());
     std::deque<core::state::ImuSample> new_imu;
+    const double                       wait_start_sec = steady_seconds();
+    double                             wait_secs      = 0.0;
     {
         std::unique_lock<std::mutex> lock(shared_mutex_);
         imu_arrived_.wait_for(lock, std::chrono::duration<double>(params_.imu_wait_timeout_secs),
                               [&] { return latest_imu_time_sec_ >= needed_sec; });
+        wait_secs = steady_seconds() - wait_start_sec;
         new_imu.swap(imu_for_pipeline_);
     }
     for (const core::state::ImuSample& sample : new_imu) {
@@ -327,11 +398,14 @@ void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShare
         recent_imu_.push_back(sample);
     }
 
-    process_pending_scans();
+    if (process_pending_scans() && dashboard_) {
+        dashboard_->add_callback_time(1e3 * (steady_seconds() - callback_start_sec - wait_secs));
+    }
 }
 
-void TinyLioNode::process_pending_scans()
+bool TinyLioNode::process_pending_scans()
 {
+    bool processed = false;
     while (!pending_scans_.empty()) {
         const auto       start  = std::chrono::steady_clock::now();
         const ScanResult result = pipeline_.process_scan(pending_scans_.front());
@@ -340,11 +414,13 @@ void TinyLioNode::process_pending_scans()
 
         if (result.status == ScanStatus::WaitingForImu) {
             RCLCPP_DEBUG(get_logger(), "scan waiting for IMU (%zu pending)", pending_scans_.size());
-            return; // retried with the next scan
+            break; // retried with the next scan
         }
         pending_scans_.pop_front();
+        processed = processed || result.status == ScanStatus::Initialized || result.status == ScanStatus::Updated;
         handle_result(result, processing_ms);
     }
+    return processed;
 }
 
 void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
@@ -364,24 +440,32 @@ void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
         if (!result.update_ok) {
             RCLCPP_WARN(get_logger(), "IEKF update failed numerically at %.3f s: the state is the IMU prediction",
                         result.time_sec);
+            note_warning("IEKF update failed: the state is the IMU prediction");
         } else if (result.matches < kFewMatchesWarning) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
                                  "only %d point-plane matches: the update relies mostly on the IMU", result.matches);
+            note_warning("few point-plane matches: " + std::to_string(result.matches));
         }
         if (!result.deskew_ok) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs, "scan used without deskewing");
+            note_warning("scan used without deskewing");
         }
         break;
     case ScanStatus::InitRejected:
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
                              "initialization rejected: |accel| is far from gravity. Is the sensor still, and is the "
                              "accelerometer in m/s^2 (imu.accel_scale)?");
+        note_warning("initialization rejected: |accel| is far from gravity");
         return;
     case ScanStatus::InvalidScan:
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kThrottleMs,
                              "invalid scan dropped (%zu raw points, %zu after the range filter, or older than the "
                              "state)",
                              result.points_raw, result.points_filtered);
+        note_warning("invalid scan dropped");
+        if (dashboard_) {
+            dashboard_->count_dropped_scan();
+        }
         return;
     case ScanStatus::WaitingForImu:
         return;
@@ -393,6 +477,10 @@ void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
         posterior_for_imu_ = Posterior{pipeline_.state(), pipeline_.covariance(), pipeline_.state_time_sec()};
     }
     publish_lidar_rate_outputs();
+    if (dashboard_) {
+        dashboard_->add_scan(result, pipeline_.covariance(), gyro_at(result.time_sec) - result.state.bg, processing_ms,
+                             pipeline_.map().num_voxels());
+    }
 
     // The IMU kept for gyro_at: only what can still cover the next scan end (the straddling sample stays).
     while (recent_imu_.size() > 1 && recent_imu_[1].timestamp_sec <= pipeline_.state_time_sec()) {

@@ -50,6 +50,7 @@ Launch arguments:
 | `config` | `config/default.yaml` | parameter file |
 | `use_sim_time` | `true` | use `/clock`: keep it `true` when playing a bag |
 | `rviz` | `true` | start RViz |
+| `dashboard` | `false` | live terminal view: sensor rates, filter state, timing, CPU and memory |
 
 With a bag:
 

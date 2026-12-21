@@ -2,16 +2,32 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
+def lio_node(context):
+    dashboard = IfCondition(LaunchConfiguration('dashboard')).evaluate(context)
+    # The dashboard redraws the screen: the "[tiny_lio_node-1]" line prefix would get in the way.
+    output_options = {'output_format': '{line}'} if dashboard else {}
+    return [Node(
+        package='tiny_lio_ros',
+        executable='tiny_lio_node',
+        name='tiny_lio_node',
+        output='screen',
+        parameters=[LaunchConfiguration('config'), {
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'dashboard.enabled': dashboard,
+        }],
+        **output_options,
+    )]
+
+
 def generate_launch_description():
     pkg = get_package_share_directory('tiny_lio_ros')
 
-    config = LaunchConfiguration('config')
     use_sim_time = LaunchConfiguration('use_sim_time')
     rviz = LaunchConfiguration('rviz')
 
@@ -25,13 +41,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'rviz', default_value='true', description='Launch RViz'),
 
-        Node(
-            package='tiny_lio_ros',
-            executable='tiny_lio_node',
-            name='tiny_lio_node',
-            output='screen',
-            parameters=[config, {'use_sim_time': use_sim_time}],
-        ),
+        DeclareLaunchArgument(
+            'dashboard', default_value='false',
+            description='Draw the state and the performance of the node in this terminal'),
+
+        OpaqueFunction(function=lio_node),
         Node(
             package='rviz2',
             executable='rviz2',

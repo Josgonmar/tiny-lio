@@ -84,3 +84,6 @@ tiny_lio_node:
       tf: true
       tf_at_imu_rate: true
       registered_cloud: true
+
+    dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
+      rate_hz: 1.0                 # [Hz] redraws per second
