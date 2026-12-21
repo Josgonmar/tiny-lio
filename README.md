@@ -1,10 +1,16 @@
 # tiny-lio
-The tiniest and simplest implementation of a lidar-inertial odometry algorithm based on a IEKFoM. Coded in C++ and ros2 to learn about the method.
-
 Minimal FAST-LIO2-style LiDAR-inertial odometry (IEKFoM) written from scratch
-with Eigen + [manif](https://github.com/artivis/manif). ROS 2 Jazzy.
-Local mapping follows [PV-LIO](https://github.com/HViktorTsoi/PV-LIO)'s
-[VoxelMap](https://github.com/hku-mars/VoxelMap), with a per-point covariance from the LiDAR ranging model.
+with Eigen + [manif](https://github.com/artivis/manif) and ROS2 Jazzy. Local mapping follows [PV-LIO](https://github.com/HViktorTsoi/PV-LIO)'s [VoxelMap](https://github.com/hku-mars/VoxelMap), with a per-point covariance from the LiDAR ranging model.
+
+> [!IMPORTANT]
+> **Attention: this is a "for fun" learning project.**
+>
+> This is a "for fun" project to learn LiDAR-inertial odometry, using [FAST-LIO2](https://github.com/hku-mars/FAST_LIO) and [PV-LIO](https://github.com/HViktorTsoi/PV-LIO) as the baseline. The name comes from the goal: to make it as simple as possible, very easy to read and follow.
+>
+> I used AI as a guiding tutor at every step of the development (see [CLAUDE.md](CLAUDE.md) if you are curious). I would state what I wanted to build, and the AI would break it into steps and sub-steps, describe each problem and ask me to derive the equations myself. It then checked my derivations, helped me implement them, and finally corrected the code and added comments.
+> The main goal was a very clear implementation that I (or anyone else) can read and use as a reference for future work.
+>
+> Is it actually the simplest implementation possible? Probably not: the mapping part is more involved than a plain incremental k-d tree or octree, because I wanted the map to carry some notion of uncertainty. I found that idea interesting enough to justify the extra complexity.
 
 ## How it works
 For every scan:
@@ -51,14 +57,12 @@ With a bag:
     ros2 bag play <bag> --clock
 
 ## Configuration
-Every parameter, with its unit and its PV-LIO equivalent, is documented in
-[`tiny_lio_ros/config/default.yaml`](tiny_lio_ros/config/default.yaml). The defaults are PV-LIO's Velodyne values.
-For a new sensor, set at least these:
+Every parameter is documented in [`tiny_lio_ros/config/default.yaml`](tiny_lio_ros/config/default.yaml). There are default values, but for a new sensor, set at least these:
 
 - `topics.imu`, `topics.lidar`, `frames.imu`
-- `extrinsic.I_t_L`, `extrinsic.I_R_L`: the LiDAR pose in the IMU frame. This is the same convention as PV-LIO's `extrinsic_T` / `extrinsic_R`.
+- `extrinsic.I_t_L`, `extrinsic.I_R_L`: the LiDAR pose in the IMU frame. `extrinsic_T` / `extrinsic_R`.
 - `imu.accel_scale`: `9.81` if your IMU publishes acceleration in g.
-- `noise.*`: these are noise densities. To convert a PV-LIO per-sample variance, divide it by the IMU rate in Hz.
+- `noise.*`: these are noise densities.
 
 ## Supported LiDARs
 The LiDAR type is detected from the fields of its `sensor_msgs/PointCloud2`. What matters is the per-point time
@@ -91,9 +95,32 @@ Both odometries describe the IMU:
     ./build/tiny_lio_core/<test_name>      # or: cd build/tiny_lio_core && ctest
     cd build/tiny_lio_ros && ctest -R "test_cloud_conversion|test_msg_conversion"
 
-The core is tested with GoogleTest. The Jacobians are checked with finite differences, and the full pipeline runs on
-synthetic motion. The `tiny_lio_ros` tests cover message conversion and the odometry covariances.
-
 ## Status and limitations
 - The map never shrinks: VoxelMap has no point removal.
 - No loop closure: `odom` drifts slowly by design.
+
+## Citations
+
+```bibtex
+@misc{xu2021fastlio2fastdirectlidarinertial,
+      title={FAST-LIO2: Fast Direct LiDAR-inertial Odometry}, 
+      author={Wei Xu and Yixi Cai and Dongjiao He and Jiarong Lin and Fu Zhang},
+      year={2021},
+      eprint={2107.06829},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2107.06829}, 
+}
+```
+
+```bibtex
+@misc{yuan2022efficientprobabilisticadaptivevoxel,
+      title={Efficient and Probabilistic Adaptive Voxel Mapping for Accurate Online LiDAR Odometry}, 
+      author={Chongjian Yuan and Wei xu and Xiyuan Liu and Xiaoping Hong and Fu Zhang},
+      year={2022},
+      eprint={2109.07082},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2109.07082}, 
+}
+```
