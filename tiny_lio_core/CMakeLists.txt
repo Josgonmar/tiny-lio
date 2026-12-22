@@ -41,6 +41,7 @@ add_library(tiny_lio_core
   src/lidar/preprocess.cpp
   src/state/imu_forward_propagator.cpp
   src/map/plane.cpp
+  src/map/plane_moments.cpp
   src/map/octree.cpp
   src/map/voxel_map.cpp
   src/map/point_plane.cpp
@@ -98,6 +99,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_voxel_index tiny_lio_core)
   ament_add_gtest(test_plane test/map/test_plane.cpp)
   target_link_libraries(test_plane tiny_lio_core)
+  ament_add_gtest(test_plane_moments test/map/test_plane_moments.cpp)
+  target_link_libraries(test_plane_moments tiny_lio_core)
   ament_add_gtest(test_octree test/map/test_octree.cpp)
   target_link_libraries(test_octree tiny_lio_core)
   ament_add_gtest(test_voxel_map test/map/test_voxel_map.cpp)

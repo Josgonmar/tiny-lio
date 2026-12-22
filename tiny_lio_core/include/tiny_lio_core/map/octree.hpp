@@ -10,6 +10,7 @@
 
 #include "tiny_lio_core/map/map_point.hpp"
 #include "tiny_lio_core/map/plane.hpp"
+#include "tiny_lio_core/map/plane_moments.hpp"
 
 namespace tiny_lio_core::map {
 
@@ -40,7 +41,7 @@ struct OctoTreeParams
     double in_plane_fraction      = 0.1;  // min in-plane variance as a fraction of the full patch value L²/12 [-]
 
     // A leaf stops accepting points when it has this many (extra points are dropped). It bounds the memory
-    // and the cost of every refit (O(N)). PV-LIO: 1000.
+    // and the cost of a split (O(N)); a refit does not depend on it. PV-LIO: 1000.
     std::size_t max_points_per_node = 1000;
 };
 
@@ -52,7 +53,8 @@ struct OctoNode
     int             layer;    // 0 = root voxel
 
     // --- leaf data (empty / default in internal nodes) ---
-    std::vector<MapPoint>       points;
+    std::vector<MapPoint>       points;  // kept for a future split: the children need them
+    PlaneMoments                moments; // running sums over `points` about center_W: updated with every point added
     Plane                       plane;                                                  // valid only if plane.is_plane
     Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
     bool                        needs_refit      = false; // points were added since the last refit()
@@ -96,7 +98,7 @@ Eigen::Vector3d child_center(
 
 // Adds `point` (world frame, MUST be inside the cube of `root`) to the leaf that contains it, creating the
 // nodes on the way. It does NOT fit anything: call refit() after inserting a batch (e.g. one scan), so each
-// node is fitted once per batch and not once per point (a fit is O(N)). If the leaf is full
+// node is fitted once per batch and not once per point. If the leaf is full
 // (params.max_points_per_node) the point is dropped.
 void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params);
 

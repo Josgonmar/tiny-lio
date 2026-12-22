@@ -24,6 +24,14 @@ OctoNode& get_or_create_child(OctoNode& parent, int index, const OctoTreeParams&
     return *slot;
 }
 
+// The ONLY way to add a point to a leaf: the running sums must always describe exactly `points`.
+void add_point(OctoNode& leaf, const MapPoint& point)
+{
+    leaf.points.push_back(point);
+    leaf.moments.add(point, leaf.center_W);
+    leaf.needs_refit = true;
+}
+
 // Leaf -> internal node: every point goes to the child of its octant, then the node gives up its points,
 // its plane and its covariance (they described a fit that failed, nothing reads them anymore).
 void split(OctoNode& node, const OctoTreeParams& params)
@@ -41,12 +49,12 @@ void split(OctoNode& node, const OctoTreeParams& params)
 
     for (const MapPoint& point : node.points) {
         OctoNode& child = get_or_create_child(node, child_index(node.center_W, point.position), params);
-        child.points.push_back(point);
-        child.needs_refit = true;
+        add_point(child, point);
     }
 
     // clear() would keep the capacity: swap with an empty vector really frees the buffer.
     std::vector<MapPoint>().swap(node.points);
+    node.moments          = PlaneMoments{};
     node.plane            = Plane{};
     node.plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
     node.needs_refit      = false;
@@ -88,8 +96,7 @@ void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params)
     if (node->points.size() >= params.max_points_per_node)
         return; // full: drop the point
 
-    node->points.push_back(point);
-    node->needs_refit = true;
+    add_point(*node, point);
 }
 
 void refit(OctoNode& root, const OctoTreeParams& params)
@@ -106,7 +113,9 @@ void refit(OctoNode& root, const OctoTreeParams& params)
         return;
     root.needs_refit = false;
 
-    const std::optional<Plane> fit = fit_plane(root.points, plane_fit_params_for_layer(params, root.layer));
+    // From the running sums: the cost does not depend on the number of points.
+    const std::optional<Plane> fit
+            = fit_plane(root.moments, root.center_W, plane_fit_params_for_layer(params, root.layer));
     if (!fit) { // too few points (or the decomposition failed): wait for the next batch
         root.plane = Plane{};
         return;
@@ -114,7 +123,7 @@ void refit(OctoNode& root, const OctoTreeParams& params)
 
     root.plane = *fit;
     if (root.plane.is_plane) {
-        root.plane_covariance = plane_covariance(root.plane, root.points);
+        root.plane_covariance = plane_covariance(root.plane, root.moments);
         return;
     }
 

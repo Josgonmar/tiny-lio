@@ -24,8 +24,8 @@ public:
     explicit VoxelMap(const OctoTreeParams& params) : params_(params) {}
 
     // Adds a batch of points (e.g. one scan, already in the world frame, with their covariance in the
-    // world frame) and then refits ONCE every voxel that received points, so a fit (O(N) in the
-    // points of a leaf) is paid per leaf and per batch, not per point.
+    // world frame) and then refits ONCE every voxel that received points, so a fit is
+    // paid per leaf and per batch, not per point.
     void insert_batch(const std::vector<MapPoint>& points);
 
     // Root node (layer 0) of the voxel that contains `point_world` [m], or nullptr if no point of the map
