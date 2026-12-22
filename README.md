@@ -100,7 +100,9 @@ Both odometries describe the IMU:
 
 | Dataset | Sequence | Sensors | Duration / path | ATE RMSE | ATE max | Time per scan (p50 / p95) | Config |
 |---|---|---|---|---|---|---|---|
-| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.055 m | 0.134 m | 34 / 57 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.063 m | 0.148 m | 34 / 55 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.011 m | 50 / 87 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
+| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.025 m | 33 / 57 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
 
 How these numbers are obtained:
 - **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).
@@ -109,7 +111,11 @@ How these numbers are obtained:
 - **Time per scan** is the wall time of one `LioPipeline::process_scan` call: preprocessing, propagation, deskew,
   IEKF update and map insertion. It was measured during a real-time (1×) bag replay on an AMD Ryzen 7 7745HX
   (Release build).
-- One run per sequence. The IMU noise densities were measured on the same bag (static start), see the config.
+- One run per sequence, except `office/walk`: mean of two runs (ATE RMSE 0.062 and 0.064 m). The IMU noise
+  densities were measured on the same bag (static start), see the config.
+- The `stair_course` and `warehouse` configs use coarser voxels than the `office` one (and `stair_course` keeps only
+  1 of every 2 points) so that the node keeps up with the 10 Hz LiDAR. These settings were chosen on the same bags
+  that are evaluated.
 
 ## Status and limitations
 - The map never shrinks: VoxelMap has no point removal.

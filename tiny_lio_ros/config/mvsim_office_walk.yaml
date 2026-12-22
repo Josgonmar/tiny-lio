@@ -1,4 +1,4 @@
-# MVSim SLAM benchmark, office/walk (bag: mvsim_slam_bench/office_walk_bag).
+#   MVSim SLAM benchmark, office/walk (bag: mvsim_slam_bench/office_walk_bag).
 #   Simulated Ouster OS1-32, rolling shutter, 10 Hz, ~32k points/scan, ranges 0.6-56 m (median ~4 m: indoor).
 #   IMU at 200 Hz, accel in m/s^2. Robot STILL for the first ~2.7 s; both topics start at t = 100.0 s.
 #   Ground truth: /ground_truth (map -> base_link) and mvsim_slam_bench/office/walk/gt_200hz.tum.
