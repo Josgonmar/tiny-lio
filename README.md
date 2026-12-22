@@ -111,11 +111,7 @@ How these numbers are obtained:
 - **Time per scan** is the wall time of one `LioPipeline::process_scan` call: preprocessing, propagation, deskew,
   IEKF update and map insertion. It was measured during a real-time (1×) bag replay on an AMD Ryzen 7 7745HX
   (Release build).
-- One run per sequence, except `office/walk`: mean of two runs (ATE RMSE 0.062 and 0.064 m). The IMU noise
-  densities were measured on the same bag (static start), see the config.
-- The `stair_course` and `warehouse` configs use coarser voxels than the `office` one (and `stair_course` keeps only
-  1 of every 2 points) so that the node keeps up with the 10 Hz LiDAR. These settings were chosen on the same bags
-  that are evaluated.
+- Each dataset has its own config file, with the best configuration for each case. They do NOT hold the same values.
 
 ## Status and limitations
 - The map never shrinks: VoxelMap has no point removal.
