@@ -183,6 +183,11 @@ NodeParams declare_params(rclcpp::Node& node)
     lio.map.max_points_per_node = static_cast<std::size_t>(declare<int>(
             node, "map.max_points_per_node", static_cast<int>(lio.map.max_points_per_node), "[-]"));
 
+    lio.num_threads = declare<int>(node, "num_threads", lio.num_threads, "threads of the plane search and map refit");
+    if (lio.num_threads < 1) {
+        throw std::invalid_argument("num_threads must be >= 1");
+    }
+
     if (lio.downsample_voxel_size_m * 2.0 > lio.map.voxel_size_m) {
         RCLCPP_WARN(node.get_logger(),
                     "preprocess.voxel_size_m (%.2f m) is more than half of map.voxel_size_m (%.2f m): a plane crossing a "

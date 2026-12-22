@@ -1,5 +1,7 @@
 #include "tiny_lio_core/map/voxel_map.hpp"
 
+#include <tbb/parallel_for_each.h>
+
 namespace tiny_lio_core::map {
 
 void VoxelMap::insert_batch(const std::vector<MapPoint>& points)
@@ -14,10 +16,11 @@ void VoxelMap::insert_batch(const std::vector<MapPoint>& points)
         auto it = voxels_.try_emplace(index, voxel_center_world(index, params_.voxel_size_m), 0).first;
 
         insert(it->second, point, params_);
-        touched_.insert(index);
+        touched_.insert(&it->second); // stable: the map never moves its nodes
     }
 
-    for (const VoxelIndex& index : touched_) refit(voxels_.at(index), params_);
+    // Refit in parallel: each voxel owns its octree, so two tasks never touch the same node.
+    tbb::parallel_for_each(touched_.begin(), touched_.end(), [this](OctoNode* root) { refit(*root, params_); });
 }
 
 const OctoNode* VoxelMap::find_root(const Eigen::Vector3d& point_world) const

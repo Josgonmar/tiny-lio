@@ -44,6 +44,10 @@ struct MeasurementAccumulator
 
     // Back to the empty state (zero sums, count = 0). Call it once per scan, and before every IEKF iteration,
     // because the matches (and so H, z) are recomputed at each iterate.
+    // Adds the sums of `other`: the result is that of having called add() here for its matches too. Used to combine the
+    // partial sums of several threads.
+    void merge(const MeasurementAccumulator& other) noexcept;
+
     void reset() noexcept;
 };
 

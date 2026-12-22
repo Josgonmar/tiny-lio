@@ -12,7 +12,7 @@ namespace tiny_lio_core::map {
 namespace {
 
 // Log-likelihood of the residual under N(0, σ²), without the constant ln(1/√(2π)): −½ (ln σ² + r²/σ²).
-// PRECONDITION: variance_m2 > 0. It holds for any residual that passed passes_gates: the distance gate is
+// PRECONDITION: variance_m2 > 0. It holds for any residual that passed the distance gate: the distance gate is
 // r² < k² σ² with r² ≥ 0, which is false for σ² = 0 (and for σ² < 0).
 double score_of(const PointPlaneResidual& residual) noexcept
 {
@@ -38,8 +38,13 @@ void search_node(
     if (!node.plane.is_plane)
         return;
 
+    // The cheap gate first: most leaves of the voxel are too far away along their own plane, and this rejects them
+    // without computing the variance of the residual.
+    if (!passes_patch_gate(node.plane, point, signed_distance_to_plane(node.plane, point.position), params))
+        return;
+
     const PointPlaneResidual residual = point_plane_residual(node.plane, node.plane_covariance, point);
-    if (!passes_gates(node.plane, point, residual, params))
+    if (!passes_distance_gate(residual, params))
         return;
 
     const double score = score_of(residual);

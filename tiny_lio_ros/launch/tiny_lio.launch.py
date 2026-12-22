@@ -16,6 +16,7 @@ def lio_node(context):
         package='tiny_lio_ros',
         executable='tiny_lio_node',
         name='tiny_lio_node',
+        namespace='tiny_lio',
         output='screen',
         parameters=[LaunchConfiguration('config'), {
             'use_sim_time': LaunchConfiguration('use_sim_time'),

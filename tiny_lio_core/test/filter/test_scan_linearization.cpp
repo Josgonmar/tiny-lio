@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <tbb/task_arena.h>
 
 #include <algorithm>
 #include <cmath>
@@ -374,4 +375,29 @@ TEST_F(ScanLinearizationTest, EmptyScanGivesAnEmptyAccumulator)
     EXPECT_EQ(acc.count, 0);
     EXPECT_TRUE(acc.information.isZero(0.0));
     EXPECT_TRUE(acc.gradient.isZero(0.0));
+}
+
+// The sums are EXACTLY the same (not only up to rounding) whatever the number of threads: the filter is reproducible.
+TEST_F(ScanLinearizationTest, TheResultDoesNotDependOnTheNumberOfThreads)
+{
+    const State x_k = displaced(Eigen::Vector3d(0.002, 0.0, 0.0), Eigen::Vector3d(0.0, 0.003, 0.0));
+
+    PointCloud big_scan; // many parallel tasks
+    for (int copy = 0; copy < 20; ++copy) {
+        big_scan.points.insert(big_scan.points.end(), scan_.points.begin(), scan_.points.end());
+    }
+
+    const auto linearize_with = [&](int num_threads) {
+        tbb::task_arena arena(num_threads);
+        return arena.execute([&] { return linearize(x_k, big_scan, params_); });
+    };
+    const MeasurementAccumulator serial = linearize_with(1);
+    ASSERT_GT(serial.count, 0);
+
+    for (const int num_threads : {2, 4, 8}) {
+        const MeasurementAccumulator parallel = linearize_with(num_threads);
+        EXPECT_EQ(parallel.count, serial.count);
+        EXPECT_EQ(parallel.information, serial.information);
+        EXPECT_EQ(parallel.gradient, serial.gradient);
+    }
 }

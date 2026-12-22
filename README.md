@@ -34,7 +34,7 @@ The first scan initializes the filter from a static IMU window: gravity-aligned 
   - The IMU callback publishes a high-rate prediction from the last update.
 
 ## Dependencies
-- ROS 2 Jazzy, Eigen3
+- ROS 2 Jazzy, Eigen3, oneTBB (`libtbb-dev`)
 - manif, vendored as a submodule in `thirdparty/manif`:
   `git submodule update --init --recursive`
 
@@ -100,9 +100,9 @@ Both odometries describe the IMU:
 
 | Dataset | Sequence | Sensors | Duration / path | ATE RMSE | ATE max | Time per scan (p50 / p95) | Config |
 |---|---|---|---|---|---|---|---|
-| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.063 m | 0.148 m | 34 / 55 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
-| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.011 m | 50 / 87 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
-| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.025 m | 33 / 57 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
+| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.063 m | 0.148 m | 5.3 / 28.9 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.011 m | 7.9 / 28.0 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
+| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.025 m | 7.0 / 20.0 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
 
 How these numbers are obtained:
 - **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).

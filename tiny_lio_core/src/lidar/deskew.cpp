@@ -1,6 +1,7 @@
 #include "tiny_lio_core/lidar/deskew.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 
 namespace tiny_lio_core::lidar {
@@ -44,8 +45,7 @@ std::optional<PoseLookup> pose_at(const std::deque<state::Pose>& pose_buffer, do
 
 } // namespace
 
-Eigen::Vector3d deskew_point(
-        const Eigen::Vector3d&   skewed_point,
+Eigen::Isometry3d deskew_transform(
         const state::Pose&       pose_t_i,
         const Eigen::Isometry3d& I_ref_T_W,
         const Eigen::Isometry3d& L_T_I)
@@ -53,8 +53,17 @@ Eigen::Vector3d deskew_point(
     const Eigen::Isometry3d W_T_I_i = state::to_isometry(pose_t_i);
     const Eigen::Isometry3d I_T_L   = L_T_I.inverse(); // cheap for a rigid transform: Rᵀ, −Rᵀt
 
+    return L_T_I * I_ref_T_W * W_T_I_i * I_T_L;
+}
+
+Eigen::Vector3d deskew_point(
+        const Eigen::Vector3d&   skewed_point,
+        const state::Pose&       pose_t_i,
+        const Eigen::Isometry3d& I_ref_T_W,
+        const Eigen::Isometry3d& L_T_I)
+{
     // Isometry3d * Vector3d applies rotation AND translation to a 3D point: no homogeneous vector needed.
-    return L_T_I * I_ref_T_W * W_T_I_i * I_T_L * skewed_point;
+    return deskew_transform(pose_t_i, I_ref_T_W, L_T_I) * skewed_point;
 }
 
 DeskewResult deskew_pointcloud(
@@ -89,14 +98,25 @@ DeskewResult deskew_pointcloud(
     output.points.resize(input.points.size());
     output.start_time_sec = reference->pose.time_sec;
 
+    // Pose and transform of the last time seen. All the lasers of a spinning LiDAR fire together, so consecutive points
+    // often share their time and the interpolation (a Log and an Exp) is not repeated. NaN: different from any time.
+    double                    current_time_sec = std::numeric_limits<double>::quiet_NaN();
+    std::optional<PoseLookup> lookup;
+    Eigen::Isometry3d         L_ref_T_L_i = Eigen::Isometry3d::Identity();
+
     for (std::size_t i = 0; i < input.points.size(); ++i) {
         const Point3D& point_in  = input.points[i];
         Point3D&       point_out = output.points[i];
 
         point_out.offset_time_sec = 0.0; // every output point is at the reference instant
 
-        const double                    point_time_sec = input.start_time_sec + point_in.offset_time_sec;
-        const std::optional<PoseLookup> lookup         = pose_at(pose_buffer, point_time_sec);
+        const double point_time_sec = input.start_time_sec + point_in.offset_time_sec;
+        if (point_time_sec != current_time_sec) {
+            current_time_sec = point_time_sec;
+            lookup           = pose_at(pose_buffer, point_time_sec);
+            if (lookup)
+                L_ref_T_L_i = deskew_transform(lookup->pose, I_ref_T_W, L_T_I);
+        }
 
         if (!lookup) {
             point_out.xyz = point_in.xyz;
@@ -106,7 +126,7 @@ DeskewResult deskew_pointcloud(
         if (lookup->clamped)
             ++result.num_clamped_points;
 
-        point_out.xyz = deskew_point(point_in.xyz, lookup->pose, I_ref_T_W, L_T_I);
+        point_out.xyz = L_ref_T_L_i * point_in.xyz;
     }
 
     result.success = true;

@@ -21,6 +21,13 @@ void MeasurementAccumulator::add(
     count++;
 }
 
+void MeasurementAccumulator::merge(const MeasurementAccumulator& other) noexcept
+{
+    information += other.information;
+    gradient += other.gradient;
+    count += other.count;
+}
+
 void MeasurementAccumulator::reset() noexcept
 {
     // Back to the neutral element of the sums. Do not skip any of the three: a leftover from the previous iterate

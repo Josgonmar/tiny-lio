@@ -6,85 +6,88 @@
 #
 #   ros2 launch tiny_lio_ros tiny_lio.launch.py config:=$(ros2 pkg prefix tiny_lio_ros)/share/tiny_lio_ros/config/mvsim_warehouse_aisles.yaml
 #   ros2 bag play mvsim_slam_bench/warehouse_aisles_bag --clock
-tiny_lio_node:
-  ros__parameters:
-    topics:
-      imu: "/imu1/imu"
-      lidar: "/lidar1/points"      # fields x y z t ring instance label; "t" is float32 SECONDS from the stamp
-    frames:
-      odom: "odom"                 # same name as MVSim's wheel odometry root (bag /tf: odom -> base_link), so RViz's
-                                   # fixed frame works. The two origins differ: ours is the IMU at init (0.45 m up)
-      imu: "lio_imu"               # NOT "imu1": the bag's /tf_static already gives imu1 the parent base_link
+/**:
+  tiny_lio_node:
+    ros__parameters:
+      num_threads: 4                 # plane search and map refit; changes the speed only, never the result. 1: serial
 
-    imu:
-      accel_scale: 1.0             # |accel| at rest = 9.81: already m/s^2
-      history_secs: 1.0
+      topics:
+        imu: "/imu1/imu"
+        lidar: "/lidar1/points"      # fields x y z t ring instance label; "t" is float32 SECONDS from the stamp
+      frames:
+        odom: "odom"                 # same name as MVSim's wheel odometry root (bag /tf: odom -> base_link), so RViz's
+                                    # fixed frame works. The two origins differ: ours is the IMU at init (0.45 m up)
+        imu: "lio_imu"               # NOT "imu1": the bag's /tf_static already gives imu1 the parent base_link
 
-    sync:
-      imu_wait_timeout_secs: 0.1
-      max_pending_scans: 5
+      imu:
+        accel_scale: 1.0             # |accel| at rest = 9.81: already m/s^2
+        history_secs: 1.0
 
-    preprocess:
-      min_range_m: 0.5             # closest return seen: 1.7 m
-      max_range_m: 60.0            # sim max seen: 60 m
-      keep_every_n: 1
-      voxel_size_m: 0.5            # = map.voxel_size_m / 2
+      sync:
+        imu_wait_timeout_secs: 0.1
+        max_pending_scans: 5
 
-    extrinsic:                     # from /tf_static: base_link -> imu1 t = (0.05, -0.03, 0.45), base_link -> lidar1
-                                   # t = (0, 0, 0.75), both rotations identity. I_t_L = t_lidar1 - t_imu1
-      I_t_L: [-0.05, 0.03, 0.30]   # [m]
-      I_R_L: [1.0, 0.0, 0.0,
-              0.0, 1.0, 0.0,
-              0.0, 0.0, 1.0]
+      preprocess:
+        min_range_m: 0.5             # closest return seen: 1.7 m
+        max_range_m: 60.0            # sim max seen: 60 m
+        keep_every_n: 1
+        voxel_size_m: 0.5            # = map.voxel_size_m / 2
 
-    sensor:                        # simulator settings (warehouse/aisles/os1_32-real-rolling.errors.json):
-                                   #   range std 0.009 m + 0.0007 m/m, bias std 0.007 m, beam divergence 0.27 deg,
-                                   #   elevation jitter 0.014 deg
-      range_sigma_m: 0.015          # [m]
-      bearing_sigma_deg: 0.14      # [deg] half of the 0.27 deg divergence
+      extrinsic:                     # from /tf_static: base_link -> imu1 t = (0.05, -0.03, 0.45), base_link -> lidar1
+                                    # t = (0, 0, 0.75), both rotations identity. I_t_L = t_lidar1 - t_imu1
+        I_t_L: [-0.05, 0.03, 0.30]   # [m]
+        I_R_L: [1.0, 0.0, 0.0,
+                0.0, 1.0, 0.0,
+                0.0, 0.0, 1.0]
 
-    noise:                         # Measured on the bag's static window (100.0-102.7 s), per-sample std at 200 Hz:
-                                   #   gyro 0.0036 rad/s        -> density 1.3e-5 / 200 = 6.5e-8
-                                   #   accel 0.032-0.048 m/s^2  -> density 1.5e-3 / 200 = 7.4e-6
-                                   # Used x10 (variance) as margin for integration/model errors.
-      gyro_density: 6.5e-7         # [(rad/s)^2 s]
-      accel_density: 7.4e-5        # [(m/s^2)^2 s]
-                                   # Same values as the office/walk config
-      gyro_bias_density: 1.0e-8    # [(rad/s)^2 / s]
-      accel_bias_density: 1.0e-6   # [(m/s^2)^2 / s]
+      sensor:                        # simulator settings (warehouse/aisles/os1_32-real-rolling.errors.json):
+                                    #   range std 0.009 m + 0.0007 m/m, bias std 0.007 m, beam divergence 0.27 deg,
+                                    #   elevation jitter 0.014 deg
+        range_sigma_m: 0.015          # [m]
+        bearing_sigma_deg: 0.14      # [deg] half of the 0.27 deg divergence
 
-    iekf:
-      max_iterations: 4
-      rotation_tolerance_rad: 0.001
-      position_tolerance_m: 0.001
-      distance_gate_sigmas: 3.0
-      patch_gate_sigmas: 3.0
+      noise:                         # Measured on the bag's static window (100.0-102.7 s), per-sample std at 200 Hz:
+                                    #   gyro 0.0036 rad/s        -> density 1.3e-5 / 200 = 6.5e-8
+                                    #   accel 0.032-0.048 m/s^2  -> density 1.5e-3 / 200 = 7.4e-6
+                                    # Used x10 (variance) as margin for integration/model errors.
+        gyro_density: 6.5e-7         # [(rad/s)^2 s]
+        accel_density: 7.4e-5        # [(m/s^2)^2 s]
+                                    # Same values as the office/walk config
+        gyro_bias_density: 1.0e-8    # [(rad/s)^2 / s]
+        accel_bias_density: 1.0e-6   # [(m/s^2)^2 / s]
 
-    init:                          # the window ends with the first processed scan
-      window_secs: 0.5
-      min_samples: 10
-      gravity_m_s2: 9.81           # measured 9.81 at rest
-      gravity_tolerance_m_s2: 1.0
-                                   # P_0: initial variances of the state, all > 0
-      rotation_variance_rad2: 1.0e-6      # [rad^2]     small: the first pose defines the odom frame
-      position_variance_m2: 1.0e-6        # [m^2]
-      velocity_variance_m2_s2: 1.0        # [(m/s)^2]
-      gyro_bias_variance_rad2_s2: 1.0e-4  # [(rad/s)^2]
-      accel_bias_variance_m2_s4: 1.0e-3   # [(m/s^2)^2]
-      gravity_variance_m2_s4: 1.0e-5      # [(m/s^2)^2]
+      iekf:
+        max_iterations: 4
+        rotation_tolerance_rad: 0.001
+        position_tolerance_m: 0.001
+        distance_gate_sigmas: 3.0
+        patch_gate_sigmas: 3.0
 
-    map:
-      voxel_size_m: 1.0            # coarser than office/walk: larger structures, and needed to run in real time
-      max_layer: 4                 # smallest leaf = voxel_size_m / 2^4
-      max_normal_variance_m2: 0.01
-      in_plane_fraction: 0.1
-      max_points_per_node: 1000
+      init:                          # the window ends with the first processed scan
+        window_secs: 0.5
+        min_samples: 10
+        gravity_m_s2: 9.81           # measured 9.81 at rest
+        gravity_tolerance_m_s2: 1.0
+                                    # P_0: initial variances of the state, all > 0
+        rotation_variance_rad2: 1.0e-6      # [rad^2]     small: the first pose defines the odom frame
+        position_variance_m2: 1.0e-6        # [m^2]
+        velocity_variance_m2_s2: 1.0        # [(m/s)^2]
+        gyro_bias_variance_rad2_s2: 1.0e-4  # [(rad/s)^2]
+        accel_bias_variance_m2_s4: 1.0e-3   # [(m/s^2)^2]
+        gravity_variance_m2_s4: 1.0e-5      # [(m/s^2)^2]
 
-    publish:
-      imu_rate_odometry: true
-      tf: true
-      tf_at_imu_rate: true
-      registered_cloud: true
+      map:
+        voxel_size_m: 1.0            # coarser than office/walk: larger structures, and needed to run in real time
+        max_layer: 4                 # smallest leaf = voxel_size_m / 2^4
+        max_normal_variance_m2: 0.01
+        in_plane_fraction: 0.1
+        max_points_per_node: 1000
 
-    dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
-      rate_hz: 1.0                 # [Hz] redraws per second
+      publish:
+        imu_rate_odometry: true
+        tf: true
+        tf_at_imu_rate: true
+        registered_cloud: true
+
+      dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
+        rate_hz: 1.0                 # [Hz] redraws per second

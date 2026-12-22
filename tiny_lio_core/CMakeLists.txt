@@ -16,6 +16,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
+find_package(TBB REQUIRED)
 
 # manif is vendored as a git submodule (header-only). We deliberately do not
 # add_subdirectory() it: that would pull in its tests/install rules. Instead
@@ -60,7 +61,7 @@ target_include_directories(tiny_lio_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(tiny_lio_core PUBLIC manif_vendored Eigen3::Eigen)
+target_link_libraries(tiny_lio_core PUBLIC manif_vendored Eigen3::Eigen TBB::tbb)
 
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY ${MANIF_DIR}/include/manif ${MANIF_DIR}/external/tl/tl
@@ -132,5 +133,5 @@ if(BUILD_TESTING)
 endif()
 
 ament_export_targets(export_tiny_lio_core HAS_LIBRARY_TARGET)
-ament_export_dependencies(Eigen3)
+ament_export_dependencies(Eigen3 TBB)
 ament_package()

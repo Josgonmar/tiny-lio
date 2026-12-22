@@ -25,7 +25,7 @@ public:
 
     // Adds a batch of points (e.g. one scan, already in the world frame, with their covariance in the
     // world frame) and then refits ONCE every voxel that received points, so a fit is
-    // paid per leaf and per batch, not per point.
+    // paid per leaf and per batch, not per point. The refits run on the threads of the current TBB arena.
     void insert_batch(const std::vector<MapPoint>& points);
 
     // Root node (layer 0) of the voxel that contains `point_world` [m], or nullptr if no point of the map
@@ -50,7 +50,7 @@ private:
     std::unordered_map<VoxelIndex, OctoNode, VoxelIndexHash> voxels_;
 
     // Voxels that received points in the current batch. Member (not local) to reuse its memory.
-    std::unordered_set<VoxelIndex, VoxelIndexHash> touched_;
+    std::unordered_set<OctoNode*> touched_;
 };
 
 } // namespace tiny_lio_core::map

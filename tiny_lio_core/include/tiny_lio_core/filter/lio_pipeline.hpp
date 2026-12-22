@@ -1,5 +1,7 @@
 #pragma once
 
+#include <tbb/task_arena.h>
+
 #include <Eigen/Dense>
 #include <cstddef>
 #include <deque>
@@ -35,6 +37,10 @@ struct LioParams
     // keep every point, no downsampling); default_lio_params enables them.
     lidar::ScanFilterParams scan_filter;                   // range filter + 1-of-N of the RAW scan (before deskew)
     double                  downsample_voxel_size_m = 0.0; // voxel downsampling of the DESKEWED scan [m]; <= 0: off
+
+    // Threads for the plane search and the refit of the map (>= 1; 1: everything in the calling thread). It changes the
+    // speed only, never the result.
+    int num_threads = 4;
 };
 
 // Starting point to be tuned. PV-LIO's values (config/velodyne.yaml and IMU_Processing.hpp) in our conventions, except
@@ -83,8 +89,8 @@ struct ScanResult
     std::size_t points_downsampled = 0; // after the voxel downsampling (the points used by the update and the map)
 };
 
-// LiDAR-inertial odometry for one robot: the whole chain of the filter in one object, with no ROS types and no threads
-// (the caller serializes add_imu and process_scan).
+// LiDAR-inertial odometry for one robot: the whole chain of the filter in one object, with no ROS types. Not thread-safe:
+// the caller serializes add_imu and process_scan (which uses params.num_threads threads inside).
 //
 //   IMU samples ──► propagate_to_time ──► prior (x⁻, P⁻) + pose buffer
 //   scan ─────────► deskew_pointcloud (pose buffer) ──► iekf_update (x⁻, P⁻, map) ──► (x⁺, P⁺)
@@ -155,6 +161,7 @@ class LioPipeline
 
     std::deque<state::ImuSample> imu_queue_;
     map::VoxelMap                map_;
+    tbb::task_arena              arena_; // limits the parallel loops to params_.num_threads
 
     // Scratch buffers, reused between scans (no allocation after the first scans).
     std::deque<state::Pose>       pose_buffer_;

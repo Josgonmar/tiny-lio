@@ -89,6 +89,18 @@ struct GateParams
 // residual : point_plane_residual(plane, plane_cov, point) for this very plane and point.
 //
 // Pure geometry: it never modifies anything and does not know about the octree or the filter.
+//
+// The two gates are also available on their own: the patch gate needs only r, not σ², so a search over many planes can
+// reject most of them with it before paying for the variance (a 6×6 quadratic form).
+bool passes_patch_gate(
+        const Plane&      plane,
+        const MapPoint&   point,
+        double            signed_distance_m, // r = signed_distance_to_plane(plane, point.position)
+        const GateParams& params) noexcept;
+
+bool passes_distance_gate(const PointPlaneResidual& residual, const GateParams& params) noexcept;
+
+// Both gates.
 bool passes_gates(
         const Plane&              plane,
         const MapPoint&           point,

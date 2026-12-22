@@ -308,3 +308,22 @@ TEST(MeasurementAccumulatorTest, ZeroResidualGivesNoGradient)
     EXPECT_TRUE(acc.gradient.isZero(0.0));
     EXPECT_FALSE(acc.information.isZero(0.0));
 }
+
+// Splitting the matches in two accumulators and merging them gives the sums of a single one (what the threads do).
+TEST(MeasurementAccumulatorTest, MergeEqualsAddingAllTheMatchesToOne)
+{
+    std::mt19937             rng(kSeed);
+    const std::vector<Match> matches = random_matches(kManyMatches, rng);
+
+    MeasurementAccumulator all, first, second;
+    for (std::size_t i = 0; i < matches.size(); ++i) {
+        const Match& match = matches[i];
+        all.add(match.h, match.r_m, match.variance_m2);
+        (i % 3 == 0 ? first : second).add(match.h, match.r_m, match.variance_m2);
+    }
+    first.merge(second);
+
+    EXPECT_EQ(first.count, all.count);
+    EXPECT_TRUE(first.information.isApprox(all.information, kTol));
+    EXPECT_TRUE(first.gradient.isApprox(all.gradient, kTol));
+}

@@ -21,7 +21,7 @@ struct LinearizationParams
 };
 
 // Linearizes the measurement model at the iterate x_k: for every point of the deskewed scan, finds its plane in the
-// map and adds its contribution (H_j, r_j, σ_j²) to the accumulator. The accumulator is RESET first (a leftover
+// map and adds its contribution (H_j, r_j, σ_j²) to the accumulator. The accumulator is OVERWRITTEN (a leftover
 // from the previous iterate would mix matches computed at two different states), so on return it holds exactly
 // this iterate's matches. Everything below depends on x_k:
 //
@@ -41,8 +41,8 @@ struct LinearizationParams
 // params   : see LinearizationParams
 // accumulator : receives one add() per matched point; accumulator.count is the number of matches afterwards
 //
-// Allocation-free (fixed-size Eigen only); points are independent, so a later version can split the loop over
-// threads (each with its own accumulator, summed at the end) once we have measured that it is needed.
+// The points are independent, so they are split over the threads of the current TBB arena (LioPipeline sets how many),
+// each task with its own accumulator, merged at the end. The result does not depend on the number of threads.
 void accumulate_scan_matches(
         const state::State&        x_k,
         const Eigen::Isometry3d&   I_T_L,

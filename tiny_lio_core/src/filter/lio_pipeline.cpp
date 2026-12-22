@@ -94,7 +94,7 @@ LioParams default_lio_params(const Eigen::Isometry3d& I_T_L, double imu_period_s
     return params;
 }
 
-LioPipeline::LioPipeline(const LioParams& params) : params_(params), L_T_I_(params.I_T_L.inverse()), map_(params.map) {}
+LioPipeline::LioPipeline(const LioParams& params) : params_(params), L_T_I_(params.I_T_L.inverse()), map_(params.map), arena_(std::max(params.num_threads, 1)) {}
 
 bool LioPipeline::add_imu(const state::ImuSample& sample)
 {
@@ -198,8 +198,9 @@ ScanResult LioPipeline::update_with(const lidar::PointCloud& scan, double t_end_
     lidar::voxel_downsample(deskewed_, params_.downsample_voxel_size_m, downsampled_, downsample_scratch_);
 
     // 4. Update.
-    const IekfResult update
-            = iekf_update(prior.state, prior.covariance, params_.I_T_L, downsampled_, map_, params_.iekf);
+    const IekfResult update = arena_.execute([&] {
+        return iekf_update(prior.state, prior.covariance, params_.I_T_L, downsampled_, map_, params_.iekf);
+    });
 
     // 5. Commit. From here on the filter is at t_end. (If the update failed numerically, `update` holds the prior.)
     state_          = update.state;
@@ -226,7 +227,7 @@ std::size_t LioPipeline::insert_scan_in_map(const lidar::PointCloud& scan)
 {
     const Eigen::Matrix<double, 6, 6> pose_covariance = covariance_.topLeftCorner<6, 6>();
     scan_to_map_points(state_, pose_covariance, params_.I_T_L, scan, params_.iekf.linearization, map_points_);
-    map_.insert_batch(map_points_);
+    arena_.execute([&] { map_.insert_batch(map_points_); });
     return map_points_.size();
 }
 
