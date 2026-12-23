@@ -30,6 +30,7 @@ constexpr double kDegToRad = kPi / 180.0;
 constexpr std::size_t kImuQueueDepth   = 1000;
 constexpr std::size_t kLidarQueueDepth = 10;
 constexpr std::size_t kOutputQueueDepth = 10;
+constexpr std::size_t kMapQueueDepth    = 1; // each map message contains all the previous ones
 
 constexpr int    kThrottleMs           = 2000; // period of the throttled warnings [ms] (ROS time)
 constexpr int    kFewMatchesWarning    = 30;   // fewer point-plane matches than this: the update is mostly the prior
@@ -104,6 +105,16 @@ NodeParams declare_params(rclcpp::Node& node)
     p.publish_tf                = declare<bool>(node, "publish.tf", true, "broadcast odom -> imu");
     p.tf_at_imu_rate            = declare<bool>(node, "publish.tf_at_imu_rate", true, "TF from the IMU-rate odometry");
     p.publish_registered_cloud  = declare<bool>(node, "publish.registered_cloud", true, "publish cloud_registered");
+
+    p.publish_map      = declare<bool>(node, "publish.map", false, "accumulate and publish the map (visualization)");
+    p.map_rate_hz      = declare<double>(node, "publish.map_rate_hz", 1.0, "publications of the whole map [Hz]");
+    p.map_voxel_size_m = declare<double>(node, "publish.map_voxel_size_m", 0.2, "one point per voxel of this side [m]");
+    if (!std::isfinite(p.map_rate_hz) || p.map_rate_hz <= 0.0) {
+        throw std::invalid_argument("publish.map_rate_hz must be finite and > 0");
+    }
+    if (!std::isfinite(p.map_voxel_size_m) || p.map_voxel_size_m <= 0.0) {
+        throw std::invalid_argument("publish.map_voxel_size_m must be finite and > 0");
+    }
 
     p.dashboard_enabled = declare<bool>(node, "dashboard.enabled", false, "draw the terminal dashboard");
     p.dashboard_rate_hz = declare<double>(node, "dashboard.rate_hz", 4.0, "redraws of the dashboard per second [Hz]");
@@ -197,6 +208,15 @@ NodeParams declare_params(rclcpp::Node& node)
     return p;
 }
 
+// Pose of the LiDAR in the world: W_T_L = W_T_I · I_T_L.
+Eigen::Isometry3d lidar_pose(const core::state::State& state, const Eigen::Isometry3d& I_T_L)
+{
+    core::state::Pose pose;
+    pose.p = state.p;
+    pose.R = state.R;
+    return core::state::to_isometry(pose) * I_T_L;
+}
+
 double scan_end_time_sec(const core::lidar::PointCloud& scan)
 {
     double max_offset_sec = 0.0;
@@ -235,6 +255,14 @@ TinyLioNode::TinyLioNode(const rclcpp::NodeOptions& options)
     odom_imu_pub_ = create_publisher<nav_msgs::msg::Odometry>("odometry/imu", output_qos);
     cloud_pub_    = create_publisher<sensor_msgs::msg::PointCloud2>("cloud_registered", output_qos);
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+
+    if (params_.publish_map) {
+        display_map_ = std::make_unique<DisplayMap>(params_.map_voxel_size_m, params_.odom_frame);
+        map_pub_     = create_publisher<sensor_msgs::msg::PointCloud2>("map", rclcpp::QoS(kMapQueueDepth).reliable());
+        map_group_   = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+        map_timer_   = create_wall_timer(std::chrono::duration<double>(1.0 / params_.map_rate_hz),
+                                         [this] { publish_map(); }, map_group_);
+    }
 
     RCLCPP_INFO(get_logger(), "tiny_lio started. imu: %s, lidar: %s, odometry %s -> %s", params_.imu_topic.c_str(),
                 params_.lidar_topic.c_str(), params_.odom_frame.c_str(), params_.imu_frame.c_str());
@@ -482,6 +510,9 @@ void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
         posterior_for_imu_ = Posterior{pipeline_.state(), pipeline_.covariance(), pipeline_.state_time_sec()};
     }
     publish_lidar_rate_outputs();
+    if (display_map_) {
+        queue_scan_for_map();
+    }
     if (dashboard_) {
         dashboard_->add_scan(result, pipeline_.covariance(), gyro_at(result.time_sec) - result.state.bg, processing_ms,
                              pipeline_.map().num_voxels());
@@ -517,17 +548,41 @@ void TinyLioNode::publish_lidar_rate_outputs()
     }
 
     if (params_.publish_registered_cloud && cloud_pub_->get_subscription_count() > 0) {
-        // The deskewed scan is in the LiDAR frame at t: W_T_L = W_T_I(t) · I_T_L.
-        core::state::Pose pose;
-        pose.p = x.p;
-        pose.R = x.R;
-        const Eigen::Isometry3d W_T_L = core::state::to_isometry(pose) * params_.lio.I_T_L;
+        // The deskewed scan is in the LiDAR frame at t.
+        const Eigen::Isometry3d W_T_L = lidar_pose(x, params_.lio.I_T_L);
 
         std_msgs::msg::Header header;
         header.stamp    = to_ros_time(t);
         header.frame_id = params_.odom_frame;
         to_ros_cloud(pipeline_.deskewed_scan(), W_T_L, header, cloud_msg_);
         cloud_pub_->publish(cloud_msg_);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ accumulated map
+
+void TinyLioNode::queue_scan_for_map()
+{
+    // Copied before taking the lock, so this callback holds it only for a push_back.
+    MapScan item{pipeline_.downsampled_scan(), lidar_pose(pipeline_.state(), params_.lio.I_T_L),
+                 pipeline_.state_time_sec()};
+    std::lock_guard<std::mutex> lock(map_mutex_);
+    scans_for_map_.push_back(std::move(item));
+}
+
+void TinyLioNode::publish_map()
+{
+    std::vector<MapScan> scans;
+    {
+        std::lock_guard<std::mutex> lock(map_mutex_);
+        scans.swap(scans_for_map_);
+    }
+    // Always accumulated, so that a late subscriber gets the whole map.
+    for (const MapScan& item : scans) {
+        display_map_->add_scan(item.scan, item.W_T_L, item.time_sec);
+    }
+    if (display_map_->num_points() > 0 && map_pub_->get_subscription_count() > 0) {
+        map_pub_->publish(display_map_->message());
     }
 }
 

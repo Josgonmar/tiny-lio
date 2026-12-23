@@ -69,13 +69,16 @@
         max_layer: 4                 # deepest octree layer, 0 = never split (max_layer)
         max_normal_variance_m2: 0.01 # [m^2] max variance along the normal to be a plane (plannar_threshold)
         in_plane_fraction: 0.1       # min in-plane variance, as a fraction of a full patch's L^2/12
-        max_points_per_node: 1000    # a leaf stops accepting points beyond this (max_points_size)
+        max_points_per_node: 100     # a leaf stops accepting points beyond this (max_points_size)
 
       publish:
         imu_rate_odometry: true      # odometry/imu: IMU prediction from the last posterior, at IMU rate
         tf: true                     # odom -> imu
         tf_at_imu_rate: true         # true: TF from odometry/imu (smooth); false: from odometry (LiDAR rate)
         registered_cloud: true       # cloud_registered: the deskewed scan in the odom frame (only if subscribed)
+        map: false                   # map: the accumulated scans in the odom frame, for visualization. Built in its own thread
+        map_rate_hz: 1.0             # [Hz] each message contains the whole map: keep it low
+        map_voxel_size_m: 0.2        # [m] one point is kept per voxel of this side (16 bytes each)
 
       dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
         rate_hz: 1.0                 # [Hz] redraws per second

@@ -44,6 +44,21 @@ target_link_libraries(tiny_lio_ros_conversions PUBLIC
   ${geometry_msgs_TARGETS}
 )
 
+# Bonxai is vendored as a git submodule. Only its header-only core is used, so it is not built as a project.
+set(BONXAI_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/Bonxai/bonxai_core/include)
+if(NOT EXISTS ${BONXAI_INCLUDE_DIR}/bonxai/bonxai.hpp)
+  message(FATAL_ERROR "Bonxai submodule missing. Run: git submodule update --init --recursive")
+endif()
+
+# Accumulated map for visualization, without a node.
+add_library(tiny_lio_ros_display_map STATIC
+  src/display_map.cpp
+)
+target_include_directories(tiny_lio_ros_display_map SYSTEM PUBLIC ${BONXAI_INCLUDE_DIR})
+target_link_libraries(tiny_lio_ros_display_map PUBLIC
+  tiny_lio_ros_conversions
+)
+
 # Terminal dashboard: collects numbers and formats text, without a node.
 add_library(tiny_lio_ros_dashboard STATIC
   src/dashboard.cpp
@@ -59,6 +74,7 @@ add_executable(tiny_lio_node
 target_link_libraries(tiny_lio_node
   tiny_lio_ros_conversions
   tiny_lio_ros_dashboard
+  tiny_lio_ros_display_map
   rclcpp::rclcpp
   tf2_ros::tf2_ros
   ${rcl_interfaces_TARGETS}
@@ -73,6 +89,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_cloud_conversion tiny_lio_ros_conversions)
   ament_add_gtest(test_msg_conversion test/test_msg_conversion.cpp)
   target_link_libraries(test_msg_conversion tiny_lio_ros_conversions)
+  ament_add_gtest(test_display_map test/test_display_map.cpp)
+  target_link_libraries(test_display_map tiny_lio_ros_display_map)
 
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()

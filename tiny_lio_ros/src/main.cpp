@@ -4,9 +4,9 @@
 #include "tiny_lio_ros/lio_node.hpp"
 
 namespace {
-// One thread per callback group (IMU, LiDAR) plus one for the node's default group (parameter services), so that a scan
-// being processed never delays an IMU sample.
-constexpr std::size_t kNumThreads = 3;
+// One thread per callback group (IMU, LiDAR, accumulated map) plus one for the node's default group (parameter services,
+// dashboard), so that neither a scan being processed nor a large map being published ever delays an IMU sample.
+constexpr std::size_t kNumThreads = 4;
 } // namespace
 
 int main(int argc, char** argv)

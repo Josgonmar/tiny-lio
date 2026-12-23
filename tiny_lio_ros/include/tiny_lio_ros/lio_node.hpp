@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -20,6 +21,7 @@
 #include "tiny_lio_core/state/state.hpp"
 #include "tiny_lio_ros/cloud_conversion.hpp"
 #include "tiny_lio_ros/dashboard.hpp"
+#include "tiny_lio_ros/display_map.hpp"
 
 namespace tiny_lio_ros {
 
@@ -40,6 +42,10 @@ struct NodeParams
     bool publish_tf                = true;
     bool tf_at_imu_rate            = true; // TF from the IMU-rate prediction (smooth) or from the LiDAR updates
     bool publish_registered_cloud  = true;
+
+    bool   publish_map      = false; // accumulate the scans in a map for visualization and publish it
+    double map_rate_hz      = 1.0;   // publications per second: each one sends the whole map
+    double map_voxel_size_m = 0.2;   // one point is kept per voxel of this side [m]
 
     bool   dashboard_enabled = false; // draw the state and the performance of the node in the terminal (stdout)
     double dashboard_rate_hz = 4.0;   // redraws per second
@@ -62,6 +68,9 @@ struct NodeParams
 // Ownership: the pipeline is touched ONLY by the LiDAR callback, the forward propagator ONLY by the IMU callback; the
 // mutex protects only the two hand-over slots, so no callback ever waits for the other one's computation (the IMU
 // callback holds the lock for a push_back, never during an update).
+//
+// The accumulated map (optional, visualization only) has its own timer and callback group. The LiDAR callback only copies
+// the downsampled scan into a queue; the timer adds the queued scans to the map and publishes it.
 class TinyLioNode : public rclcpp::Node
 {
   public:
@@ -89,17 +98,23 @@ class TinyLioNode : public rclcpp::Node
     void publish_lidar_rate_outputs();
     Eigen::Vector3d gyro_at(double time_sec) const;
 
+    // Accumulated map: queue the last scan (LiDAR callback), and add the queued ones to the map and publish it (its timer).
+    void queue_scan_for_map();
+    void publish_map();
+
     // Parameters first: the members below are built from them.
     NodeParams params_;
 
     rclcpp::CallbackGroup::SharedPtr imu_group_;
     rclcpp::CallbackGroup::SharedPtr lidar_group_;
+    rclcpp::CallbackGroup::SharedPtr map_group_;
 
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr         imu_sub_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub_;
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr          odom_pub_;     // LiDAR rate (posterior)
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr          odom_imu_pub_; // IMU rate (prediction)
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr    cloud_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr    map_pub_; // null when the map is disabled
     std::unique_ptr<tf2_ros::TransformBroadcaster>                 tf_broadcaster_;
 
     std::unique_ptr<Dashboard>   dashboard_; // null when disabled. Thread-safe
@@ -111,6 +126,21 @@ class TinyLioNode : public rclcpp::Node
     std::deque<tiny_lio_core::state::ImuSample> imu_for_pipeline_;  // IMU -> LiDAR callback
     double                                 latest_imu_time_sec_;     // newest sample accepted [s]
     std::optional<Posterior>               posterior_for_imu_;      // LiDAR -> IMU callback
+
+    // ---- LiDAR callback -> map timer: guarded by map_mutex_ ----
+    // A deskewed and downsampled scan, with the pose of the LiDAR at its reference time.
+    struct MapScan
+    {
+        tiny_lio_core::lidar::PointCloud scan;
+        Eigen::Isometry3d                W_T_L    = Eigen::Isometry3d::Identity();
+        double                           time_sec = 0.0;
+    };
+    std::mutex           map_mutex_;
+    std::vector<MapScan> scans_for_map_;
+
+    // ---- Map timer only ----
+    std::unique_ptr<DisplayMap>  display_map_; // null when the map is disabled
+    rclcpp::TimerBase::SharedPtr map_timer_;
 
     // ---- IMU callback only ----
     tiny_lio_core::state::ImuForwardPropagator imu_propagator_;

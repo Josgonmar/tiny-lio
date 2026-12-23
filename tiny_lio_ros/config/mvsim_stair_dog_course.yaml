@@ -81,13 +81,16 @@
         max_layer: 4                 # smallest leaf = voxel_size_m / 2^4
         max_normal_variance_m2: 0.01
         in_plane_fraction: 0.1
-        max_points_per_node: 1000
+        max_points_per_node: 100
 
       publish:
         imu_rate_odometry: true
         tf: true
         tf_at_imu_rate: true
         registered_cloud: true
+        map: false                   # accumulated map, for visualization (see default.yaml)
+        map_rate_hz: 1.0
+        map_voxel_size_m: 0.2
 
       dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
         rate_hz: 3.0                 # [Hz] redraws per second

@@ -32,10 +32,11 @@ The first scan initializes the filter from a static IMU window: gravity-aligned 
   - The IMU and LiDAR callbacks run in parallel, each in its own callback group.
   - The LiDAR callback runs the filter.
   - The IMU callback publishes a high-rate prediction from the last update.
+  - The accumulated map, if enabled, is built and published in a third callback group, so the filter does not wait for it.
 
 ## Dependencies
 - ROS 2 Jazzy, Eigen3, oneTBB (`libtbb-dev`)
-- manif, vendored as a submodule in `thirdparty/manif`:
+- [manif](https://github.com/artivis/manif) and [Bonxai](https://github.com/facontidavide/Bonxai) (voxel index of the accumulated map), vendored as submodules in `thirdparty/`:
   `git submodule update --init --recursive`
 
 ## Build & run
@@ -85,6 +86,7 @@ Driver layouts change between versions. If detection fails, the node logs the fi
 | `odometry` | `nav_msgs/Odometry` | filter output at LiDAR rate, stamped at the end of each scan |
 | `odometry/imu` | `nav_msgs/Odometry` | IMU-rate prediction from the last update |
 | `cloud_registered` | `sensor_msgs/PointCloud2` | the deskewed scan in the `odom` frame (only when subscribed) |
+| `map` | `sensor_msgs/PointCloud2` | the accumulated scans in the `odom` frame, for visualization (only with `publish.map: true`) |
 | TF `odom` → `imu_link` | | from `odometry/imu`, or from `odometry` if `publish.tf_at_imu_rate: false` |
 
 Both odometries describe the IMU:
@@ -94,7 +96,7 @@ Both odometries describe the IMU:
 ## Tests
     colcon build --packages-up-to tiny_lio_ros
     ./build/tiny_lio_core/<test_name>      # or: cd build/tiny_lio_core && ctest
-    cd build/tiny_lio_ros && ctest -R "test_cloud_conversion|test_msg_conversion"
+    cd build/tiny_lio_ros && ctest -R "test_cloud_conversion|test_msg_conversion|test_display_map"
 
 ## Results
 
@@ -121,6 +123,8 @@ How these numbers are obtained:
   - It describes the pose relative to the map, so it does not include the accumulated drift.
 
 ## Citations
+
+I'm using [Bonxai](https://github.com/facontidavide/Bonxai) for the visualization map. Thanks a lot to the author!
 
 ```bibtex
 @misc{xu2021fastlio2fastdirectlidarinertial,
