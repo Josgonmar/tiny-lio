@@ -124,7 +124,7 @@ TEST(CorrespondenceTest, FindsASinglePlane)
     // Same numbers as the pure function on the same leaf.
     const OctoNode* leaf = map.find_leaf(query.position);
     ASSERT_NE(leaf, nullptr);
-    const PointPlaneResidual direct = point_plane_residual(leaf->face.plane, leaf->face.plane_covariance, query);
+    const PointPlaneResidual direct = point_plane_residual(leaf->face.fit->plane, leaf->face.fit->plane_covariance, query);
     EXPECT_DOUBLE_EQ(match->residual.value_m, direct.value_m);
     EXPECT_DOUBLE_EQ(match->residual.variance_m2, direct.variance_m2);
     EXPECT_NEAR(match->score, expected_score(direct), kTol);
@@ -215,7 +215,7 @@ TEST(CorrespondenceTest, FindsThePlaneInASiblingOctant)
     const Eigen::Vector3d query_position(0.25, 0.25, 0.5);
     const OctoNode*       containing_leaf = map.find_leaf(query_position);
     ASSERT_NE(containing_leaf, nullptr);
-    ASSERT_GT(containing_leaf->face.plane.center.z(), 0.5); // premise: the containing octant is the far plane's
+    ASSERT_GT(containing_leaf->face.fit->plane.center.z(), 0.5); // premise: the containing octant is the far plane's
 
     const std::optional<Correspondence> match = find_correspondence(map, query_at(query_position), GateParams{});
     ASSERT_TRUE(match.has_value());
@@ -256,16 +256,16 @@ void expect_precise_plane_wins(double z_precise_m, double z_uncertain_m)
     const OctoNode* leaf_high = map.find_leaf(query_position);
     ASSERT_NE(leaf_low, nullptr);
     ASSERT_NE(leaf_high, nullptr);
-    ASSERT_TRUE(leaf_low->face.plane.is_plane);
-    ASSERT_TRUE(leaf_high->face.plane.is_plane);
+    ASSERT_TRUE(leaf_low->face.has_plane());
+    ASSERT_TRUE(leaf_high->face.has_plane());
     const bool      precise_is_low = z_precise_m < 0.5;
     const OctoNode* leaf_precise   = precise_is_low ? leaf_low : leaf_high;
     const OctoNode* leaf_uncertain = precise_is_low ? leaf_high : leaf_low;
 
     const PointPlaneResidual precise =
-            point_plane_residual(leaf_precise->face.plane, leaf_precise->face.plane_covariance, query);
+            point_plane_residual(leaf_precise->face.fit->plane, leaf_precise->face.fit->plane_covariance, query);
     const PointPlaneResidual uncertain =
-            point_plane_residual(leaf_uncertain->face.plane, leaf_uncertain->face.plane_covariance, query);
+            point_plane_residual(leaf_uncertain->face.fit->plane, leaf_uncertain->face.fit->plane_covariance, query);
 
     const GateParams gate;
     for (const PointPlaneResidual* residual : {&precise, &uncertain})
@@ -319,10 +319,10 @@ TEST(CorrespondenceTest, NonPlanarLeafNeverMatches)
 
     const OctoNode* leaf = map.find_leaf({0.5, 0.5, 0.5});
     ASSERT_NE(leaf, nullptr);
-    ASSERT_FALSE(leaf->face.plane.is_plane); // premise
+    ASSERT_FALSE(leaf->face.has_plane()); // premise
 
     // Query exactly at the centroid: r = 0, d = 0, σ² > 0. Only the is_plane check can reject it.
-    EXPECT_FALSE(find_correspondence(map, query_at(leaf->face.plane.center), GateParams{}).has_value());
+    EXPECT_FALSE(find_correspondence(map, query_at(leaf->face.fit->plane.center), GateParams{}).has_value());
 }
 
 // What it checks: the search only reads the map. Two identical calls give identical results, and the map keeps

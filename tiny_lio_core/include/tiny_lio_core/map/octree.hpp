@@ -50,14 +50,25 @@ struct OctoTreeParams
     std::size_t max_points_per_node = 1000;
 };
 
-// One surface seen inside a leaf: its points and the plane fitted to them. The normal of the plane points to the side it
-// was seen from.
+// What it takes to fit a plane to the points of a face, and the result.
+struct FaceFit
+{
+    PlaneMoments moments; // running sums over ALL the points of the face, about the node's center_W
+    Plane        plane;   // valid only if plane.is_plane. Its normal points to the side the face was seen from
+    Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
+};
+
+// One surface seen inside a leaf: its points and, once there are enough of them, the plane fitted to them.
+//
+// `fit` exists if and only if there are at least kMinPointsForPlaneFit points. A FaceFit takes about 1 kB, and most nodes
+// have nothing to fit: the internal ones (no points) and the leaves with too few points (at most 4 · 48 B).
 struct Face
 {
-    std::vector<StoredPoint>    points;  // kept for a future split: the children need them. Offsets from center_W
-    PlaneMoments                moments; // running sums over `points` about the node's center_W: updated with every point
-    Plane                       plane;                                                  // valid only if plane.is_plane
-    Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
+    std::vector<StoredPoint> points; // kept for a future split: the children need them. Offsets from center_W
+    std::unique_ptr<FaceFit> fit;    // null: too few points. Not null does NOT mean that there is a plane: has_plane()
+
+    // Check it before reading fit->plane or fit->plane_covariance.
+    bool has_plane() const noexcept { return fit != nullptr && fit->plane.is_plane; }
 };
 
 struct OctoNode

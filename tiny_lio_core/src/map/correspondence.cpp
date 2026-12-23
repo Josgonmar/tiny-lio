@@ -28,20 +28,21 @@ void consider_face(
         const GateParams&              params,
         std::optional<Correspondence>& best) noexcept
 {
-    if (!face.plane.is_plane)
+    if (!face.has_plane())
         return;
+    const FaceFit& fit = *face.fit;
 
     // The sensor is behind this face, so its beam cannot have hit it: it hit the other side of the wall. No match is
     // better than one that is wrong by the thickness of the wall.
-    if (signed_distance_to_plane(face.plane, point.sensor_position) < 0.0)
+    if (signed_distance_to_plane(fit.plane, point.sensor_position) < 0.0)
         return;
 
     // The cheap gate first: most leaves of the voxel are too far away along their own plane, and this rejects them
     // without computing the variance of the residual.
-    if (!passes_patch_gate(face.plane, point, signed_distance_to_plane(face.plane, point.position), params))
+    if (!passes_patch_gate(fit.plane, point, signed_distance_to_plane(fit.plane, point.position), params))
         return;
 
-    const PointPlaneResidual residual = point_plane_residual(face.plane, face.plane_covariance, point);
+    const PointPlaneResidual residual = point_plane_residual(fit.plane, fit.plane_covariance, point);
     if (!passes_distance_gate(residual, params))
         return;
 
@@ -51,8 +52,8 @@ void consider_face(
 
     // Only a winner is built: rejected candidates cost nothing.
     Correspondence match;
-    match.plane_normal = face.plane.eigenvectors.col(0);
-    match.plane_center = face.plane.center;
+    match.plane_normal = fit.plane.eigenvectors.col(0);
+    match.plane_center = fit.plane.center;
     match.residual     = residual;
     match.layer        = layer;
     match.score        = score;

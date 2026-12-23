@@ -32,7 +32,7 @@ struct Correspondence
 //   2. Visit EVERY leaf under that root (not only the one containing the point: a plane fitted in the
 //      neighbouring octant can still be the right one near the boundary; the patch gate decides, not the cell).
 //   3. For each face of the leaf with a plane: discard it if the sensor that saw the point (point.sensor_position) is
-//      behind it, nᵀ (s − c) < 0. residual = point_plane_residual(face.plane, face.plane_covariance, point); discard
+//      behind it, nᵀ (s − c) < 0. residual = point_plane_residual(plane, plane_covariance, point); discard
 //      it unless passes_gates(...); otherwise it is a candidate.
 //   4. Keep the candidate with the highest score:
 //

@@ -464,11 +464,11 @@ TEST_F(LioPipelineTest, TheUpdateMovesTheCommittedStateAndTheScanIsInsertedAtThe
     for (int i = 0; i < kNumWallProbes; ++i) {
         const Eigen::Vector3d on_the_wall(3.5, in_patch(rng_), in_height(rng_));
         const OctoNode*       leaf = lio.map().find_leaf(on_the_wall);
-        if (leaf == nullptr || !leaf->face.plane.is_plane) {
+        if (leaf == nullptr || !leaf->face.has_plane()) {
             continue;
         }
         ++with_plane;
-        worst_m = std::max(worst_m, std::abs(tiny_lio_core::map::signed_distance_to_plane(leaf->face.plane, on_the_wall)));
+        worst_m = std::max(worst_m, std::abs(tiny_lio_core::map::signed_distance_to_plane(leaf->face.fit->plane, on_the_wall)));
     }
     EXPECT_GE(with_plane, kNumWallProbes / 2);  // premise: the wall is mapped
     EXPECT_LT(worst_m, kMaxWallErrorM);

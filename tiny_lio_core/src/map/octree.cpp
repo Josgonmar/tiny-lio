@@ -26,12 +26,20 @@ OctoNode& get_or_create_child(OctoNode& parent, int index, const OctoTreeParams&
     return *slot;
 }
 
-// The ONLY way to add a point to a face: the running sums must always describe exactly its points.
+// The ONLY way to add a point to a face: the fit must exist from kMinPointsForPlaneFit points on, and its running sums
+// must always describe exactly the points of the face.
 // The offset of `point` must be measured from the center of the node of the face.
 void add_point(Face& face, const StoredPoint& point)
 {
     face.points.push_back(point);
-    face.moments.add(point);
+
+    if (face.fit) {
+        face.fit->moments.add(point);
+    } else if (face.points.size() >= kMinPointsForPlaneFit) {
+        // The sums start now: they need the points that were waiting too, not only this one.
+        face.fit = std::make_unique<FaceFit>();
+        for (const StoredPoint& stored : face.points) face.fit->moments.add(stored);
+    }
 }
 
 // `point`, stored in a node centered at `old_center`, as stored in a node centered at `new_center`:
@@ -51,10 +59,10 @@ StoredPoint move_to_node(const StoredPoint& point, const Eigen::Vector3d& old_ce
 // a plane the answer is the opposite of what it says. With no plane at all, everything belongs to `leaf.face`.
 bool belongs_to_front(const OctoNode& leaf, const Eigen::Vector3d& sensor_position)
 {
-    if (leaf.face.plane.is_plane)
-        return signed_distance_to_plane(leaf.face.plane, sensor_position) >= 0.0;
-    if (leaf.back_face && leaf.back_face->plane.is_plane)
-        return signed_distance_to_plane(leaf.back_face->plane, sensor_position) < 0.0;
+    if (leaf.face.has_plane())
+        return signed_distance_to_plane(leaf.face.fit->plane, sensor_position) >= 0.0;
+    if (leaf.back_face && leaf.back_face->has_plane())
+        return signed_distance_to_plane(leaf.back_face->fit->plane, sensor_position) < 0.0;
     return true;
 }
 
@@ -84,7 +92,7 @@ void split(OctoNode& node, const OctoTreeParams& params)
         child.needs_refit = true;
     }
 
-    node.face        = Face{}; // also frees the buffer of the points (clear() would keep its capacity)
+    node.face        = Face{}; // frees the fit and the buffer of the points (clear() would keep its capacity)
     node.needs_refit = false;
 }
 
@@ -97,22 +105,26 @@ enum class FitResult {
 // Fits `face` from its running sums: the cost does not depend on the number of points.
 FitResult fit_face(Face& face, const Eigen::Vector3d& node_center, const PlaneFitParams& fit_params)
 {
-    face.plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
+    if (!face.fit)
+        return FitResult::TooFewPoints;
 
-    const std::optional<Plane> fit = fit_plane(face.moments, node_center, fit_params);
-    if (!fit) {
-        face.plane = Plane{};
+    FaceFit& fit         = *face.fit;
+    fit.plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
+
+    const std::optional<Plane> plane = fit_plane(fit.moments, node_center, fit_params);
+    if (!plane) {
+        fit.plane = Plane{};
         return FitResult::TooFewPoints;
     }
 
-    face.plane = *fit;
-    if (!face.plane.is_plane)
+    fit.plane = *plane;
+    if (!fit.plane.is_plane)
         return FitResult::NotAPlane;
 
     // Before the covariance, which depends on the sign of n. The first point decides the side: once the leaf has a plane,
     // all the points of a face were seen from the same one.
-    orient_towards(face.plane, face.points.front().sensor_position.cast<double>());
-    face.plane_covariance = plane_covariance(face.plane, face.moments);
+    orient_towards(fit.plane, face.points.front().sensor_position.cast<double>());
+    fit.plane_covariance = plane_covariance(fit.plane, fit.moments);
     return FitResult::IsPlane;
 }
 
@@ -144,13 +156,14 @@ FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
     const FitResult front_result = fit_face(front, leaf.center_W, fit_params);
     const FitResult back_result  = fit_face(*back, leaf.center_W, fit_params);
 
-    if (front.plane.is_plane || back->plane.is_plane) {
+    if (front.has_plane() || back->has_plane()) {
         leaf.face      = std::move(front);
         leaf.back_face = std::move(back);
     } else {
         // No normal would be left for the next points: keep them together, without the mixed plane, and try again later.
-        leaf.face.plane            = Plane{};
-        leaf.face.plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
+        // The fit exists (it has just given that plane), and its sums stay: they still describe the points of the face.
+        leaf.face.fit->plane            = Plane{};
+        leaf.face.fit->plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
     }
     return combine(front_result, back_result);
 }
@@ -221,7 +234,7 @@ void refit(OctoNode& root, const OctoTreeParams& params)
     root.needs_refit = false;
 
     const PlaneFitParams fit_params = plane_fit_params_for_layer(params, root.layer);
-    const bool           had_plane  = root.face.plane.is_plane;
+    const bool           had_plane  = root.face.has_plane();
 
     FitResult result = fit_face(root.face, root.center_W, fit_params);
     if (root.back_face)
@@ -236,7 +249,7 @@ void refit(OctoNode& root, const OctoTreeParams& params)
     }
 
     // It cannot split and neither face is a plane any more: back to a single face (see OctoNode).
-    if (root.back_face && !root.face.plane.is_plane && !root.back_face->plane.is_plane) {
+    if (root.back_face && !root.face.has_plane() && !root.back_face->has_plane()) {
         for (const StoredPoint& point : root.back_face->points) add_point(root.face, point);
         root.back_face.reset();
     }

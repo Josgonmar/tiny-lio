@@ -12,6 +12,7 @@
 
 using tiny_lio_core::map::child_center;
 using tiny_lio_core::map::child_index;
+using tiny_lio_core::map::Face;
 using tiny_lio_core::map::find_leaf;
 using tiny_lio_core::map::insert;
 using tiny_lio_core::map::kMinPointsForPlaneFit;
@@ -22,6 +23,7 @@ using tiny_lio_core::map::OctoNode;
 using tiny_lio_core::map::OctoTreeParams;
 using tiny_lio_core::map::plane_covariance;
 using tiny_lio_core::map::plane_fit_params_for_layer;
+using tiny_lio_core::map::PlaneMoments;
 using tiny_lio_core::map::refit;
 using tiny_lio_core::map::StoredPoint;
 using tiny_lio_core::map::unpack_symmetric;
@@ -137,8 +139,27 @@ bool is_symmetric_psd(const Matrix6d& matrix)
     return solver.eigenvalues().minCoeff() >= -1e-9 * scale;
 }
 
+// The rule of Face: the fit exists if and only if there are enough points, and its sums describe ALL of them. The sums
+// are compared exactly: they must be the ones of adding the stored points one by one, in order.
+void expect_fit_matches_points(const Face& face)
+{
+    ASSERT_EQ(face.fit != nullptr, face.points.size() >= kMinPointsForPlaneFit) << face.points.size() << " points";
+    if (!face.fit)
+        return;
+
+    PlaneMoments expected;
+    for (const StoredPoint& point : face.points) expected.add(point);
+    EXPECT_EQ(face.fit->moments.num_points, expected.num_points);
+    EXPECT_EQ(face.fit->moments.sum_r, expected.sum_r);
+    EXPECT_EQ(face.fit->moments.sum_rr, expected.sum_rr);
+    EXPECT_EQ(face.fit->moments.sum_cov, expected.sum_cov);
+    EXPECT_EQ(face.fit->moments.sum_r_cov, expected.sum_r_cov);
+    EXPECT_EQ(face.fit->moments.sum_rr_cov, expected.sum_rr_cov);
+}
+
 // Properties that must hold for any tree after refit(), whatever the points were:
-//   - an internal node keeps nothing but its children (no points, no plane);
+//   - an internal node keeps nothing but its children (no points, no fit);
+//   - a face has a fit exactly when it has enough points for it;
 //   - children are placed and numbered as child_center / layer + 1 say;
 //   - every point of a leaf is inside the cube of its leaf;
 //   - a leaf with a plane has a symmetric PSD covariance;
@@ -148,14 +169,17 @@ void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
     const double half_side_m = 0.5 * layer_side_m(params.voxel_size_m, node.layer);
 
     if (node.is_leaf()) {
+        expect_fit_matches_points(node.face);
+        if (node.back_face)
+            expect_fit_matches_points(*node.back_face);
         EXPECT_LE(node.face.points.size(), params.max_points_per_node);
         for (const StoredPoint& point : node.face.points) {
             EXPECT_LE(point.offset_center.cwiseAbs().maxCoeff(), half_side_m + kStoredTolM);
         }
-        if (node.face.plane.is_plane) {
-            EXPECT_TRUE(is_symmetric_psd(node.face.plane_covariance));
+        if (node.face.has_plane()) {
+            EXPECT_TRUE(is_symmetric_psd(node.face.fit->plane_covariance));
         }
-        if (node.face.points.size() >= kMinPointsForPlaneFit && !node.face.plane.is_plane) {
+        if (node.face.points.size() >= kMinPointsForPlaneFit && !node.face.has_plane()) {
             EXPECT_EQ(node.layer, params.max_layer);
         }
         EXPECT_FALSE(node.needs_refit);
@@ -164,7 +188,8 @@ void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
 
     EXPECT_TRUE(node.face.points.empty());
     EXPECT_EQ(node.face.points.capacity(), 0u); // the buffer was really released
-    EXPECT_FALSE(node.face.plane.is_plane);
+    EXPECT_EQ(node.face.fit, nullptr);
+    EXPECT_EQ(node.back_face, nullptr);
     for (int i = 0; i < kNumChildren; ++i) {
         const auto& child = node.children[static_cast<std::size_t>(i)];
         if (!child)
@@ -258,21 +283,21 @@ TEST(OctoTreeTest, OnePlanarSurfaceStaysOneLeaf)
     insert_patch(root, params, rng, 300, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
     EXPECT_TRUE(root.is_leaf());
     EXPECT_TRUE(root.needs_refit);
-    EXPECT_FALSE(root.face.plane.is_plane); // inserted, not fitted yet
+    EXPECT_FALSE(root.face.has_plane()); // inserted, not fitted yet
 
     refit(root, params);
 
     ASSERT_TRUE(root.is_leaf());
     EXPECT_FALSE(root.needs_refit);
     EXPECT_EQ(root.face.points.size(), 300u);
-    ASSERT_TRUE(root.face.plane.is_plane);
-    EXPECT_NEAR(std::abs(root.face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
-    EXPECT_NEAR(root.face.plane.center.z(), 0.3, kStoredTolM);
+    ASSERT_TRUE(root.face.has_plane());
+    EXPECT_NEAR(std::abs(root.face.fit->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    EXPECT_NEAR(root.face.fit->plane.center.z(), 0.3, kStoredTolM);
 
-    const Matrix6d expected = plane_covariance(root.face.plane, to_map_points(root.face.points, root.center_W));
-    EXPECT_LT((root.face.plane_covariance - expected).cwiseAbs().maxCoeff(), kTol);
-    EXPECT_TRUE(is_symmetric_psd(root.face.plane_covariance));
-    EXPECT_GT(root.face.plane_covariance.cwiseAbs().maxCoeff(), 0.0); // not left at zero
+    const Matrix6d expected = plane_covariance(root.face.fit->plane, to_map_points(root.face.points, root.center_W));
+    EXPECT_LT((root.face.fit->plane_covariance - expected).cwiseAbs().maxCoeff(), kTol);
+    EXPECT_TRUE(is_symmetric_psd(root.face.fit->plane_covariance));
+    EXPECT_GT(root.face.fit->plane_covariance.cwiseAbs().maxCoeff(), 0.0); // not left at zero
 }
 
 // With fewer than kMinPointsForPlaneFit points nothing can be said: the leaf waits (no split, no plane).
@@ -288,12 +313,34 @@ TEST(OctoTreeTest, TooFewPointsWaitForTheNextBatch)
             Eigen::Vector3d::UnitY());
     refit(root, params);
     EXPECT_TRUE(root.is_leaf());
-    EXPECT_FALSE(root.face.plane.is_plane);
+    EXPECT_FALSE(root.face.has_plane());
 
     insert_patch(root, params, rng, 100, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
     refit(root, params);
     EXPECT_TRUE(root.is_leaf());
-    EXPECT_TRUE(root.face.plane.is_plane);
+    EXPECT_TRUE(root.face.has_plane());
+}
+
+// The fit appears with point number kMinPointsForPlaneFit and must include the ones that were waiting. In particular the
+// plane goes through the mean of all of them.
+TEST(OctoTreeTest, TheFitStartsWithAllThePointsThatWereWaiting)
+{
+    const OctoTreeParams params;
+    OctoNode             root = make_root(params);
+    std::mt19937         rng(kSeed);
+
+    for (std::size_t count = 1; count <= kMinPointsForPlaneFit + 2; ++count) {
+        insert_patch(root, params, rng, 1, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
+        ASSERT_EQ(root.face.points.size(), count);
+        expect_fit_matches_points(root.face);
+    }
+    refit(root, params);
+    ASSERT_TRUE(root.face.has_plane());
+
+    Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+    for (const MapPoint& point : to_map_points(root.face.points, root.center_W)) mean += point.position;
+    mean /= static_cast<double>(root.face.points.size());
+    EXPECT_LT((root.face.fit->plane.center - mean).norm(), kTol);
 }
 
 // Two surfaces (ground and wall) in the voxel: the root cannot be a plane, so it splits, and the
@@ -316,13 +363,13 @@ TEST(OctoTreeTest, TwoSurfacesSplitTheRoot)
 
     const OctoNode* ground = find_leaf(root, kGroundPoint);
     ASSERT_NE(ground, nullptr);
-    ASSERT_TRUE(ground->face.plane.is_plane);
-    EXPECT_NEAR(std::abs(ground->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    ASSERT_TRUE(ground->face.has_plane());
+    EXPECT_NEAR(std::abs(ground->face.fit->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
 
     const OctoNode* wall = find_leaf(root, kWallPoint);
     ASSERT_NE(wall, nullptr);
-    ASSERT_TRUE(wall->face.plane.is_plane);
-    EXPECT_NEAR(std::abs(wall->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitX())), 1.0, kTol);
+    ASSERT_TRUE(wall->face.has_plane());
+    EXPECT_NEAR(std::abs(wall->face.fit->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitX())), 1.0, kTol);
 }
 
 // The failure that motivated "split on refit": the ground arrives first and the root is a plane. A later
@@ -338,7 +385,7 @@ TEST(OctoTreeTest, APlanarLeafSplitsWhenAnotherSurfaceArrivesLater)
     insert_ground(root, params, rng);
     refit(root, params);
     ASSERT_TRUE(root.is_leaf());
-    ASSERT_TRUE(root.face.plane.is_plane);
+    ASSERT_TRUE(root.face.has_plane());
 
     insert_wall(root, params, rng);
     refit(root, params);
@@ -350,9 +397,9 @@ TEST(OctoTreeTest, APlanarLeafSplitsWhenAnotherSurfaceArrivesLater)
     // the ground points of the first scan are still there, in a leaf that fits a horizontal plane
     const OctoNode* ground = find_leaf(root, kGroundPoint);
     ASSERT_NE(ground, nullptr);
-    ASSERT_TRUE(ground->face.plane.is_plane);
-    EXPECT_NEAR(std::abs(ground->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
-    EXPECT_NEAR(ground->face.plane.center.z(), 0.2, kStoredTolM);
+    ASSERT_TRUE(ground->face.has_plane());
+    EXPECT_NEAR(std::abs(ground->face.fit->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    EXPECT_NEAR(ground->face.fit->plane.center.z(), 0.2, kStoredTolM);
 }
 
 // max_points_per_node bounds a leaf: the extra points are dropped, and the ones kept are the first ones.
@@ -384,7 +431,7 @@ TEST(OctoTreeTest, MaxLayerLimitsTheSplit)
         refit(root, params);
 
         EXPECT_TRUE(root.is_leaf());
-        EXPECT_FALSE(root.face.plane.is_plane);
+        EXPECT_FALSE(root.face.has_plane());
         EXPECT_EQ(root.face.points.size(), 2u * kPointsPerSurface);
         expect_tree_invariants(root, params);
     }
@@ -429,7 +476,7 @@ TEST(OctoTreeTest, OnlyLeavesThatReceivedPointsAreMarkedForRefit)
 
     refit(root, params);
     EXPECT_FALSE(find_leaf(root, kGroundPoint)->needs_refit);
-    EXPECT_TRUE(find_leaf(root, kGroundPoint)->face.plane.is_plane);
+    EXPECT_TRUE(find_leaf(root, kGroundPoint)->face.has_plane());
 }
 
 // A solid blob (random points filling the voxel) has no planar structure at the coarse layers: the tree
@@ -486,13 +533,13 @@ TEST(OctoTreeTest, TheNormalAndItsCovarianceFollowTheSideOfTheSensor)
     refit(from_plus_x, params);
     refit(from_minus_x, params);
 
-    ASSERT_TRUE(from_plus_x.face.plane.is_plane);
-    ASSERT_TRUE(from_minus_x.face.plane.is_plane);
-    EXPECT_NEAR(from_plus_x.face.plane.eigenvectors.col(0).x(), 1.0, kTol);
-    EXPECT_NEAR(from_minus_x.face.plane.eigenvectors.col(0).x(), -1.0, kTol);
+    ASSERT_TRUE(from_plus_x.face.has_plane());
+    ASSERT_TRUE(from_minus_x.face.has_plane());
+    EXPECT_NEAR(from_plus_x.face.fit->plane.eigenvectors.col(0).x(), 1.0, kTol);
+    EXPECT_NEAR(from_minus_x.face.fit->plane.eigenvectors.col(0).x(), -1.0, kTol);
 
-    const Matrix6d&       plus     = from_plus_x.face.plane_covariance;
-    const Matrix6d&       minus    = from_minus_x.face.plane_covariance;
+    const Matrix6d&       plus     = from_plus_x.face.fit->plane_covariance;
+    const Matrix6d&       minus    = from_minus_x.face.fit->plane_covariance;
     const Eigen::Matrix3d plus_nc  = plus.topRightCorner<3, 3>();
     const Eigen::Matrix3d minus_nc = minus.topRightCorner<3, 3>();
     ASSERT_GT(plus_nc.norm(), 1e-3 * std::sqrt(plus.topLeftCorner<3, 3>().norm() * plus.bottomRightCorner<3, 3>().norm()));
@@ -524,11 +571,11 @@ void expect_face(const OctoNode& leaf, bool front, double expected_x, double exp
     ASSERT_TRUE(front || leaf.back_face);
     const auto& face = front ? leaf.face : *leaf.back_face;
     EXPECT_EQ(face.points.size(), count);
-    ASSERT_TRUE(face.plane.is_plane);
-    EXPECT_NEAR(face.plane.center.x(), expected_x, kStoredTolM);
-    EXPECT_NEAR(face.plane.eigenvectors.col(0).x(), expected_normal_x, kTol);
-    const Matrix6d expected_cov = plane_covariance(face.plane, to_map_points(face.points, leaf.center_W));
-    EXPECT_LT((face.plane_covariance - expected_cov).cwiseAbs().maxCoeff(), kTol);
+    ASSERT_TRUE(face.has_plane());
+    EXPECT_NEAR(face.fit->plane.center.x(), expected_x, kStoredTolM);
+    EXPECT_NEAR(face.fit->plane.eigenvectors.col(0).x(), expected_normal_x, kTol);
+    const Matrix6d expected_cov = plane_covariance(face.fit->plane, to_map_points(face.points, leaf.center_W));
+    EXPECT_LT((face.fit->plane_covariance - expected_cov).cwiseAbs().maxCoeff(), kTol);
 }
 
 } // namespace
@@ -585,11 +632,12 @@ TEST(OctoTreeTest, TheFaceWithoutAPlaneStillGetsItsPoints)
 
     ASSERT_TRUE(root.is_leaf());
     EXPECT_EQ(root.face.points.size(), 3u);
-    EXPECT_FALSE(root.face.plane.is_plane);
+    EXPECT_EQ(root.face.fit, nullptr); // not even a fit: the side must come from back_face
     expect_face(root, false, kBackX, -1.0, 12);
 
-    insert_wall_side(root, params, rng, 20, kFrontX, true);
+    // The back first: `face` still has no fit when they arrive.
     insert_wall_side(root, params, rng, 20, kBackX, false);
+    insert_wall_side(root, params, rng, 20, kFrontX, true);
     refit(root, params);
     expect_face(root, true, kFrontX, 1.0, 23);
     expect_face(root, false, kBackX, -1.0, 32);
@@ -613,7 +661,7 @@ TEST(OctoTreeTest, TooFewPointsOnBothSidesWaitWithoutAPlane)
     refit(root, params);
 
     ASSERT_TRUE(root.is_leaf());
-    EXPECT_FALSE(root.face.plane.is_plane);
+    EXPECT_FALSE(root.face.has_plane());
     EXPECT_EQ(root.back_face, nullptr);
     EXPECT_EQ(root.face.points.size(), 6u);
 
@@ -667,8 +715,8 @@ TEST(OctoTreeTest, ASplitKeepsThePointsOfBothFaces)
     const OctoNode* wall = find_leaf(root, {kFrontX, 0.8, 0.8});
     ASSERT_NE(wall, nullptr);
     ASSERT_TRUE(wall->back_face);
-    EXPECT_NEAR(wall->face.plane.center.x(), kFrontX, kStoredTolM);
-    EXPECT_NEAR(wall->back_face->plane.center.x(), kBackX, kStoredTolM);
+    EXPECT_NEAR(wall->face.fit->plane.center.x(), kFrontX, kStoredTolM);
+    EXPECT_NEAR(wall->back_face->fit->plane.center.x(), kBackX, kStoredTolM);
 }
 
 // The octant from the stored offset must be the one from the world position, also on the planes between octants (offset

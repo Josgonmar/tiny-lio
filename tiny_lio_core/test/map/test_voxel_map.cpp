@@ -48,7 +48,7 @@ std::vector<MapPoint> make_patch(
 
 double normal_alignment(const OctoNode& leaf, const Eigen::Vector3d& axis)
 {
-    return std::abs(leaf.face.plane.eigenvectors.col(0).dot(axis));
+    return std::abs(leaf.face.fit->plane.eigenvectors.col(0).dot(axis));
 }
 
 } // namespace
@@ -122,9 +122,9 @@ TEST(VoxelMapTest, AFloorGivesOnePlanePerVoxel)
         for (int y = 0; y < kFloorSideM; ++y) {
             const OctoNode* leaf = map.find_leaf({x + 0.5, y + 0.5, 0.2});
             ASSERT_NE(leaf, nullptr) << "voxel " << x << ", " << y;
-            ASSERT_TRUE(leaf->face.plane.is_plane) << "voxel " << x << ", " << y;
+            ASSERT_TRUE(leaf->face.has_plane()) << "voxel " << x << ", " << y;
             EXPECT_NEAR(normal_alignment(*leaf, Eigen::Vector3d::UnitZ()), 1.0, kTol);
-            EXPECT_NEAR(leaf->face.plane.center.z(), 0.2, kStoredTolM);
+            EXPECT_NEAR(leaf->face.fit->plane.center.z(), 0.2, kStoredTolM);
         }
     }
 }
@@ -142,7 +142,7 @@ TEST(VoxelMapTest, ALaterBatchCanSplitAnExistingVoxel)
     ASSERT_EQ(map.num_voxels(), 2u);
     const OctoNode* before = map.find_leaf({0.2, 0.2, 0.2});
     ASSERT_NE(before, nullptr);
-    ASSERT_TRUE(before->face.plane.is_plane);
+    ASSERT_TRUE(before->face.has_plane());
 
     // batch 2: a wall x = 0.7 inside voxel (0, 0, 0) only
     map.insert_batch(make_patch(rng, 400, {0.7, 0.0, 0.0}, Eigen::Vector3d::UnitY(), 1.0, Eigen::Vector3d::UnitZ(), 1.0));
@@ -150,19 +150,19 @@ TEST(VoxelMapTest, ALaterBatchCanSplitAnExistingVoxel)
 
     const OctoNode* floor_leaf = map.find_leaf({0.2, 0.2, 0.2}); // far from the wall: floor only
     ASSERT_NE(floor_leaf, nullptr);
-    EXPECT_TRUE(floor_leaf->face.plane.is_plane);
+    EXPECT_TRUE(floor_leaf->face.has_plane());
     EXPECT_NEAR(normal_alignment(*floor_leaf, Eigen::Vector3d::UnitZ()), 1.0, kTol);
     EXPECT_GT(floor_leaf->layer, 0); // it is a child now, not the root
 
     const OctoNode* wall_leaf = map.find_leaf({0.7, 0.8, 0.8}); // far from the floor: wall only
     ASSERT_NE(wall_leaf, nullptr);
-    EXPECT_TRUE(wall_leaf->face.plane.is_plane);
+    EXPECT_TRUE(wall_leaf->face.has_plane());
     EXPECT_NEAR(normal_alignment(*wall_leaf, Eigen::Vector3d::UnitX()), 1.0, kTol);
 
     const OctoNode* untouched = map.find_leaf({1.5, 0.5, 0.2}); // voxel (1, 0, 0)
     ASSERT_NE(untouched, nullptr);
     EXPECT_EQ(untouched->layer, 0);
-    EXPECT_TRUE(untouched->face.plane.is_plane);
+    EXPECT_TRUE(untouched->face.has_plane());
 }
 
 // Adding many other voxels makes the hash table rehash. The OctoNode of an existing voxel must not move
