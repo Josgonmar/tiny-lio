@@ -10,31 +10,34 @@
 namespace tiny_lio_core::filter {
 
 // Parameters of the iterated update.
-struct IekfParams {
-    LinearizationParams linearization;                  // sensor model, gates, minimum range (see scan_linearization.hpp)
-    int                 max_iterations         = 4;     // Gauss-Newton steps at most (PV-LIO: 4)
-    double              rotation_tolerance_rad = 1e-3;  // converged when ‖s_θ‖ < this [rad] ...
-    double              position_tolerance_m   = 1e-3;  // ... and ‖s_p‖ < this [m]  (PV-LIO: 1e-3 per component)
+struct IekfParams
+{
+    LinearizationParams linearization;              // sensor model, gates, minimum range (see scan_linearization.hpp)
+    int                 max_iterations         = 4; // Gauss-Newton steps at most (PV-LIO: 4)
+    double              rotation_tolerance_rad = 1e-3; // converged when ‖s_θ‖ < this [rad] ...
+    double              position_tolerance_m   = 1e-3; // ... and ‖s_p‖ < this [m]  (PV-LIO: 1e-3 per component)
 };
 
 // Result of the iterated update.
-struct IekfResult {
-    state::State      state;                       // x after the update (the last iterate, converged or not)
-    state::State::Cov covariance = state::State::Cov::Zero(); // posterior covariance of `state` (18×18), in the
-                                                    // tangent space at `state` (right perturbation, see state.hpp):
-                                                    // T A⁻¹ Tᵀ, symmetric positive definite. If no update was done
-                                                    // (ok == false, or iterations == 0) it is the input P unchanged.
+struct IekfResult
+{
+    state::State      state; // x after the update (the last iterate, converged or not)
+    state::State::Cov covariance
+            = state::State::Cov::Zero(); // posterior covariance of `state` (18×18), in the
+                                         // tangent space at `state` (right perturbation, see state.hpp):
+                                         // T A⁻¹ Tᵀ, symmetric positive definite. If no update was done
+                                         // (ok == false, or iterations == 0) it is the input P unchanged.
     state::State::Cov information = state::State::Cov::Zero(); // A = Jᵀ P⁻¹ J + HᵀR⁻¹H of the last iterate, in the
-                                                    // tangent space of the iterate that was linearized (for diagnostics:
-                                                    // `covariance` is derived from it)
-    int               iterations = 0;               // Gauss-Newton steps taken
-    int               matches    = 0;               // point-plane matches of the LAST linearization: few matches means
-                                                    // the update is mostly the prior (lost tracking)
-    bool              converged  = false;           // the last step was below both tolerances. false if max_iterations
-                                                    // was reached: the state is still the best iterate, but the caller
-                                                    // should know
-    bool              ok         = false;           // false if P is not positive definite or a step failed
-                                                    // (A not positive definite): `state` is then the last good iterate
+                                                               // tangent space of the iterate that was linearized (for
+                                                               // diagnostics: `covariance` is derived from it)
+    int               iterations  = 0;                         // Gauss-Newton steps taken
+    int               matches     = 0;     // point-plane matches of the LAST linearization: few matches means
+                                           // the update is mostly the prior (lost tracking)
+    bool              converged   = false; // the last step was below both tolerances. false if max_iterations
+                                           // was reached: the state is still the best iterate, but the caller
+                                           // should know
+    bool              ok          = false; // false if P is not positive definite or a step failed
+                                           // (A not positive definite): `state` is then the last good iterate
 };
 
 // Iterated EKF update of the state with one deskewed LiDAR scan (the "measurement update" of FAST-LIO / PV-LIO), as
@@ -48,8 +51,8 @@ struct IekfResult {
 //     4. stop if ‖s_θ‖ < rotation_tolerance_rad and ‖s_p‖ < position_tolerance_m (the converged step is applied)
 //
 // s_θ and s_p are the rotation block (rad) and position block (m) of s (State::Idx::R, State::Idx::P). The other blocks
-// (v, b_g, b_a, g) take part in the step but not in the convergence test: the LiDAR measures pose, and a small pose step
-// means the linearization has stopped changing.
+// (v, b_g, b_a, g) take part in the step but not in the convergence test: the LiDAR measures pose, and a small pose
+// step means the linearization has stopped changing.
 //
 // x_prior    : propagated state (the linearization point of the prior)
 // P          : its covariance in the tangent space at x_prior (18×18). Must be symmetric positive definite (every
@@ -68,8 +71,8 @@ struct IekfResult {
 //   T = blkdiag( J_r(s_θ), I₁₅ ),     covariance = T A⁻¹ Tᵀ     (symmetrized: (C + Cᵀ)/2)
 //
 // T is within ½‖s_θ‖ of the identity: negligible once converged (‖s_θ‖ < 1e-3), noticeable if the loop stops at
-// max_iterations. The Joseph form is not needed: A⁻¹ is the inverse of a SUM of positive semi-definite matrices, so it is
-// symmetric positive definite by construction (there is no subtraction (I − KH)P that could lose it).
+// max_iterations. The Joseph form is not needed: A⁻¹ is the inverse of a SUM of positive semi-definite matrices, so it
+// is symmetric positive definite by construction (there is no subtraction (I − KH)P that could lose it).
 //
 // With no matches the measurement terms are zero, the step returns to the prior, and the result is x_prior.
 //
@@ -77,11 +80,11 @@ struct IekfResult {
 //
 // Validated in test/filter/test_iekf_update.cpp on a synthetic scene with a known pose.
 IekfResult iekf_update(
-        const state::State&       x_prior,
-        const state::State::Cov&  P,
-        const Eigen::Isometry3d&  I_T_L,
-        const lidar::PointCloud&  scan,
-        const map::VoxelMap&      map,
-        const IekfParams&         params) noexcept;
+        const state::State&      x_prior,
+        const state::State::Cov& P,
+        const Eigen::Isometry3d& I_T_L,
+        const lidar::PointCloud& scan,
+        const map::VoxelMap&     map,
+        const IekfParams&        params) noexcept;
 
 } // namespace tiny_lio_core::filter

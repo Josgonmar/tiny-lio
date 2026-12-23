@@ -1,12 +1,11 @@
 #pragma once
 
+#include <Eigen/Geometry>
 #include <cstdint>
 #include <optional>
-#include <string>
-
-#include <Eigen/Geometry>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <std_msgs/msg/header.hpp>
+#include <string>
 
 #include "tiny_lio_core/lidar/point_cloud.hpp"
 
@@ -19,8 +18,9 @@ namespace tiny_lio_ros {
 //   Ouster            "t"            uint32    ns    header.stamp           reflectivity, ambient, range
 //                     "t"            float32   s     header.stamp           ring        (MVSim simulated Ouster)
 //   Velodyne          "time"         float32   s     header.stamp (*)       ring
-//   HesaiOrRobosense  "timestamp"    float64   s     absolute (epoch)       ring        (same layout: indistinguishable)
-//   Livox             "timestamp"    float64   ns    absolute (epoch)       tag, line   (livox_ros_driver2, PointCloud2)
+//   HesaiOrRobosense  "timestamp"    float64   s     absolute (epoch)       ring        (same layout:
+//   indistinguishable) Livox             "timestamp"    float64   ns    absolute (epoch)       tag, line
+//   (livox_ros_driver2, PointCloud2)
 //                     "offset_time"  uint32    ns    header.stamp           tag, line
 //
 // (*) Depending on the driver version the offsets can be NEGATIVE (stamp = end of the scan). The conversion handles it:
@@ -31,8 +31,7 @@ namespace tiny_lio_ros {
 //   ros2 topic echo --once <topic> --field fields
 // The time field may have any numeric type: it is read as such and converted to double, so a driver that uses float64
 // for "time" or uint64 for "t" still works. The unit of "timestamp" is decided from its magnitude (see detect).
-enum class LidarType
-{
+enum class LidarType {
     Ouster,
     Velodyne,
     HesaiOrRobosense,
@@ -61,8 +60,8 @@ struct CloudLayout
 
 // Detects the layout from the field names (and, for "timestamp", from the magnitude of the first point's value:
 // >= 1e14 is epoch in ns, >= 1e6 is epoch in s, anything smaller is taken as an offset from the stamp in s).
-// Returns std::nullopt and a human-readable `error` when x/y/z are missing or not float32/float64, when there is no known
-// time field (a scan without per-point times cannot be deskewed), or when the message is empty.
+// Returns std::nullopt and a human-readable `error` when x/y/z are missing or not float32/float64, when there is no
+// known time field (a scan without per-point times cannot be deskewed), or when the message is empty.
 std::optional<CloudLayout> detect_cloud_layout(const sensor_msgs::msg::PointCloud2& msg, std::string& error);
 
 // PointCloud2 -> lidar::PointCloud (LiDAR frame, raw, each point with its own time).
@@ -73,13 +72,17 @@ std::optional<CloudLayout> detect_cloud_layout(const sensor_msgs::msg::PointClou
 // with itself or with the layout (big-endian data, a field outside point_step, data shorter than row_step · height).
 // An empty result (no valid point) is not an error.
 bool from_ros_cloud(
-        const sensor_msgs::msg::PointCloud2& msg, const CloudLayout& layout, tiny_lio_core::lidar::PointCloud& out,
-        std::string& error);
+        const sensor_msgs::msg::PointCloud2& msg,
+        const CloudLayout&                   layout,
+        tiny_lio_core::lidar::PointCloud&    out,
+        std::string&                         error);
 
-// lidar::PointCloud -> PointCloud2 with x, y, z (float32), transformed by T (for instance W_T_L to publish a scan in the
-// world frame). `msg` is resized and its data overwritten; reuse it to avoid allocations.
+// lidar::PointCloud -> PointCloud2 with x, y, z (float32), transformed by T (for instance W_T_L to publish a scan in
+// the world frame). `msg` is resized and its data overwritten; reuse it to avoid allocations.
 void to_ros_cloud(
-        const tiny_lio_core::lidar::PointCloud& cloud, const Eigen::Isometry3d& T, const std_msgs::msg::Header& header,
-        sensor_msgs::msg::PointCloud2& msg);
+        const tiny_lio_core::lidar::PointCloud& cloud,
+        const Eigen::Isometry3d&                T,
+        const std_msgs::msg::Header&            header,
+        sensor_msgs::msg::PointCloud2&          msg);
 
 } // namespace tiny_lio_ros

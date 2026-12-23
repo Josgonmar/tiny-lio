@@ -42,8 +42,8 @@ double to_seconds(const builtin_interfaces::msg::Time& stamp) noexcept
 builtin_interfaces::msg::Time to_ros_time(double time_sec) noexcept
 {
     builtin_interfaces::msg::Time stamp;
-    double        whole_sec = std::floor(time_sec);
-    std::uint32_t nanosec   = static_cast<std::uint32_t>(std::llround((time_sec - whole_sec) * kNsPerSec));
+    double                        whole_sec = std::floor(time_sec);
+    std::uint32_t nanosec = static_cast<std::uint32_t>(std::llround((time_sec - whole_sec) * kNsPerSec));
     if (nanosec >= kNsPerSecU) { // rounding up to the next second
         nanosec -= kNsPerSecU;
         whole_sec += 1.0;
@@ -57,14 +57,15 @@ tiny_lio_core::state::ImuSample from_ros_imu(const sensor_msgs::msg::Imu& msg, d
 {
     tiny_lio_core::state::ImuSample sample;
     sample.timestamp_sec = to_seconds(msg.header.stamp);
-    sample.accel = accel_scale * Eigen::Vector3d(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
+    sample.accel = accel_scale
+                 * Eigen::Vector3d(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
     sample.gyro  = Eigen::Vector3d(msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z);
     return sample;
 }
 
 RosJacobian pose_jacobian_ros(const State& state)
 {
-    RosJacobian J = RosJacobian::Zero();
+    RosJacobian J                   = RosJacobian::Zero();
     J.block<3, 3>(0, State::Idx::P) = Eigen::Matrix3d::Identity();
     J.block<3, 3>(3, State::Idx::R) = state.R.rotation();
     return J;
@@ -72,8 +73,8 @@ RosJacobian pose_jacobian_ros(const State& state)
 
 RosJacobian twist_jacobian_ros(const State& state)
 {
-    const Eigen::Matrix3d R_t = state.R.rotation().transpose();
-    RosJacobian           J   = RosJacobian::Zero();
+    const Eigen::Matrix3d R_t        = state.R.rotation().transpose();
+    RosJacobian           J          = RosJacobian::Zero();
     J.block<3, 3>(0, State::Idx::R)  = skew(R_t * state.v);
     J.block<3, 3>(0, State::Idx::V)  = R_t;
     J.block<3, 3>(3, State::Idx::BG) = -Eigen::Matrix3d::Identity();
@@ -93,7 +94,7 @@ nav_msgs::msg::Odometry make_odometry(
     odom.header.frame_id = odom_frame;
     odom.child_frame_id  = imu_frame;
 
-    const Eigen::Quaterniond q = state.R.quat();
+    const Eigen::Quaterniond q   = state.R.quat();
     odom.pose.pose.position.x    = state.p.x();
     odom.pose.pose.position.y    = state.p.y();
     odom.pose.pose.position.z    = state.p.z();
@@ -103,12 +104,12 @@ nav_msgs::msg::Odometry make_odometry(
     odom.pose.pose.orientation.z = q.z();
 
     const Eigen::Vector3d v_imu = state.R.rotation().transpose() * state.v;
-    odom.twist.twist.linear.x  = v_imu.x();
-    odom.twist.twist.linear.y  = v_imu.y();
-    odom.twist.twist.linear.z  = v_imu.z();
-    odom.twist.twist.angular.x = angular_velocity_imu.x();
-    odom.twist.twist.angular.y = angular_velocity_imu.y();
-    odom.twist.twist.angular.z = angular_velocity_imu.z();
+    odom.twist.twist.linear.x   = v_imu.x();
+    odom.twist.twist.linear.y   = v_imu.y();
+    odom.twist.twist.linear.z   = v_imu.z();
+    odom.twist.twist.angular.x  = angular_velocity_imu.x();
+    odom.twist.twist.angular.y  = angular_velocity_imu.y();
+    odom.twist.twist.angular.z  = angular_velocity_imu.z();
 
     const RosJacobian J_pose  = pose_jacobian_ros(state);
     const RosJacobian J_twist = twist_jacobian_ros(state);
@@ -118,7 +119,10 @@ nav_msgs::msg::Odometry make_odometry(
 }
 
 geometry_msgs::msg::TransformStamped make_transform(
-        const State& state, double time_sec, const std::string& odom_frame, const std::string& imu_frame)
+        const State&       state,
+        double             time_sec,
+        const std::string& odom_frame,
+        const std::string& imu_frame)
 {
     geometry_msgs::msg::TransformStamped tf;
     tf.header.stamp    = to_ros_time(time_sec);

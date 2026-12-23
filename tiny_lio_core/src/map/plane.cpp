@@ -35,14 +35,14 @@ std::optional<Plane> fit_plane(const std::vector<MapPoint>& points, const PlaneF
         return std::nullopt;
 
     Plane plane;
-    plane.center       = center;
-    plane.eigenvalues  = solver.eigenvalues();
-    plane.eigenvectors = solver.eigenvectors();
+    plane.center        = center;
+    plane.eigenvalues   = solver.eigenvalues();
+    plane.eigenvectors  = solver.eigenvectors();
     // (eigenvalues(0) may be −1e-20 from rounding: still fine for these comparisons)
     // The gap condition guarantees that the floor in plane_covariance never has to act on a plane.
     const double gap_m2 = plane.eigenvalues(1) - plane.eigenvalues(0);
     plane.is_plane      = plane.eigenvalues(0) < params.max_normal_variance_m2
-                      && plane.eigenvalues(1) >= params.min_in_plane_variance_m2 && gap_m2 >= kMinEigenGapM2;
+                       && plane.eigenvalues(1) >= params.min_in_plane_variance_m2 && gap_m2 >= kMinEigenGapM2;
     return plane;
 }
 

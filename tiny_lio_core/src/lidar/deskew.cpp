@@ -11,7 +11,7 @@ namespace {
 struct PoseLookup
 {
     state::Pose pose;
-    bool clamped; // the requested time was outside the buffer
+    bool        clamped; // the requested time was outside the buffer
 };
 
 // IMU pose at `time_sec`, interpolated from the two buffered poses around it. A time outside the
@@ -29,8 +29,9 @@ std::optional<PoseLookup> pose_at(const std::deque<state::Pose>& pose_buffer, do
 
     // First pose with time >= query. It always exists because query <= last_time_sec.
     auto upper = std::lower_bound(
-            pose_buffer.begin(), pose_buffer.end(), query_time_sec,
-            [](const state::Pose& pose, double time) { return pose.time_sec < time; });
+            pose_buffer.begin(), pose_buffer.end(), query_time_sec, [](const state::Pose& pose, double time) {
+                return pose.time_sec < time;
+            });
 
     // query == first pose time: there is no pose before it, so bracket with (first, second) at s = 0.
     if (upper == pose_buffer.begin())

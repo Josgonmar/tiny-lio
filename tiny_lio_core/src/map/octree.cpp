@@ -67,7 +67,8 @@ bool belongs_to_front(const OctoNode& leaf, const Eigen::Vector3d& sensor_positi
 }
 
 // Leaf -> internal node: every point of both faces goes to the child of its octant, then the node gives up its faces
-// (they described a fit that failed, nothing reads them anymore). The children separate the two sides again on their own.
+// (they described a fit that failed, nothing reads them anymore). The children separate the two sides again on their
+// own.
 void split(OctoNode& node, const OctoTreeParams& params)
 {
     if (node.back_face) {
@@ -121,8 +122,8 @@ FitResult fit_face(Face& face, const Eigen::Vector3d& node_center, const PlaneFi
     if (!fit.plane.is_plane)
         return FitResult::NotAPlane;
 
-    // Before the covariance, which depends on the sign of n. The first point decides the side: once the leaf has a plane,
-    // all the points of a face were seen from the same one.
+    // Before the covariance, which depends on the sign of n. The first point decides the side: once the leaf has a
+    // plane, all the points of a face were seen from the same one.
     orient_towards(fit.plane, face.points.front().sensor_position.cast<double>());
     fit.plane_covariance = plane_covariance(fit.plane, fit.moments);
     return FitResult::IsPlane;
@@ -136,9 +137,9 @@ FitResult combine(FitResult a, FitResult b)
     return (a == FitResult::IsPlane || b == FitResult::IsPlane) ? FitResult::IsPlane : FitResult::TooFewPoints;
 }
 
-// `leaf.face` has just got its first plane, fitted to all the points of the leaf. If some were seen from the other side,
-// that plane is a mixture of both: its position is wrong, but its normal is good enough to tell the sides apart. Moves
-// those points to back_face and fits both faces again.
+// `leaf.face` has just got its first plane, fitted to all the points of the leaf. If some were seen from the other
+// side, that plane is a mixture of both: its position is wrong, but its normal is good enough to tell the sides apart.
+// Moves those points to back_face and fits both faces again.
 FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
 {
     const bool one_side = std::all_of(leaf.face.points.begin(), leaf.face.points.end(), [&](const StoredPoint& point) {
@@ -160,8 +161,9 @@ FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
         leaf.face      = std::move(front);
         leaf.back_face = std::move(back);
     } else {
-        // No normal would be left for the next points: keep them together, without the mixed plane, and try again later.
-        // The fit exists (it has just given that plane), and its sums stay: they still describe the points of the face.
+        // No normal would be left for the next points: keep them together, without the mixed plane, and try again
+        // later. The fit exists (it has just given that plane), and its sums stay: they still describe the points of
+        // the face.
         leaf.face.fit->plane            = Plane{};
         leaf.face.fit->plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
     }

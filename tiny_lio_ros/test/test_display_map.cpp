@@ -1,8 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include <sensor_msgs/point_cloud2_iterator.hpp>
@@ -114,4 +119,46 @@ TEST(DisplayMap, RejectsAnInvalidVoxelSize)
     EXPECT_THROW(DisplayMap(0.0, "odom"), std::invalid_argument);
     EXPECT_THROW(DisplayMap(-0.1, "odom"), std::invalid_argument);
     EXPECT_THROW(DisplayMap(std::numeric_limits<double>::quiet_NaN(), "odom"), std::invalid_argument);
+}
+
+// The header must announce exactly the points that follow, packed as 3 floats (the message pads them to 16 bytes).
+TEST(DisplayMap, SavesThePointsAsBinaryPcd)
+{
+    DisplayMap map(kVoxelM, "odom");
+    map.add_scan(make_scan({{0.05, 0.05, 0.05}, {-1.25, 2.5, 3.75}, {100.5, -200.25, 7.0}}), Eigen::Isometry3d::Identity(),
+                 1.0);
+
+    const std::filesystem::path path = std::filesystem::path(testing::TempDir()) / "tiny_lio_test_display_map.pcd";
+    std::string                 error;
+    ASSERT_TRUE(map.save_pcd(path, error)) << error;
+    EXPECT_FALSE(std::filesystem::exists(path.string() + ".tmp"));
+
+    std::ifstream     file(path, std::ios::binary);
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::filesystem::remove(path);
+
+    const std::string data_line = "DATA binary\n";
+    const std::size_t data      = content.find(data_line);
+    ASSERT_NE(data, std::string::npos);
+    const std::string header = content.substr(0, data);
+    EXPECT_NE(header.find("FIELDS x y z\n"), std::string::npos);
+    EXPECT_NE(header.find("WIDTH 3\n"), std::string::npos);
+    EXPECT_NE(header.find("POINTS 3\n"), std::string::npos);
+
+    const std::string bytes = content.substr(data + data_line.size());
+    ASSERT_EQ(bytes.size(), 3u * 3u * sizeof(float));
+    const std::vector<Eigen::Vector3d> expected = read_points(map.message());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        Eigen::Vector3f point;
+        std::memcpy(point.data(), bytes.data() + i * 3 * sizeof(float), 3 * sizeof(float));
+        EXPECT_EQ((point.cast<double>() - expected[i]).norm(), 0.0);
+    }
+}
+
+TEST(DisplayMap, ReportsWhyItCannotSave)
+{
+    const DisplayMap map(kVoxelM, "odom");
+    std::string      error;
+    EXPECT_FALSE(map.save_pcd("/this_directory_does_not_exist/map.pcd", error));
+    EXPECT_FALSE(error.empty());
 }

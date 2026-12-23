@@ -24,8 +24,8 @@ namespace tiny_lio_core::map {
 // its points are redistributed to the children. This also covers a plane that stops being one because
 // later points of another surface fell in the same node (e.g. the ground, then a wall at a corner).
 //
-// The two sides of a thin wall can fall in the same leaf. Fitted together they give one plane in the middle of the wall,
-// where there is no surface. A beam only hits the side that faces the sensor, so the points are told apart by the
+// The two sides of a thin wall can fall in the same leaf. Fitted together they give one plane in the middle of the
+// wall, where there is no surface. A beam only hits the side that faces the sensor, so the points are told apart by the
 // sensor position s they were seen from: the sign of nᵀ (s − c), with n and c of the plane of the leaf. Each side is a
 // Face with its own points and plane.
 
@@ -60,8 +60,8 @@ struct FaceFit
 
 // One surface seen inside a leaf: its points and, once there are enough of them, the plane fitted to them.
 //
-// `fit` exists if and only if there are at least kMinPointsForPlaneFit points. A FaceFit takes about 1 kB, and most nodes
-// have nothing to fit: the internal ones (no points) and the leaves with too few points (at most 4 · 48 B).
+// `fit` exists if and only if there are at least kMinPointsForPlaneFit points. A FaceFit takes about 1 kB, and most
+// nodes have nothing to fit: the internal ones (no points) and the leaves with too few points (at most 4 · 48 B).
 struct Face
 {
     std::vector<StoredPoint> points; // kept for a future split: the children need them. Offsets from center_W

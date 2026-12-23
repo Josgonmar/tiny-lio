@@ -40,8 +40,8 @@ struct DeskewResult
 
 // Deskews a whole scan to the LiDAR frame at t_ref = the latest point time of the scan
 // (input.start_time_sec + max offset_time_sec). The points may come in any time order,
-// but it is much faster when points with the same time are consecutive (a spinning LiDAR that sends its points column by
-// column): the pose is interpolated only when the time changes.
+// but it is much faster when points with the same time are consecutive (a spinning LiDAR that sends its points column
+// by column): the pose is interpolated only when the time changes.
 //
 // pose_buffer must have strictly increasing timestamps and should cover the whole scan. A time
 // outside the buffer is clamped to the nearest end (and counted in the result), so the error is

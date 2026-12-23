@@ -44,12 +44,12 @@ void voxel_downsample(const PointCloud& input, double voxel_size_m, PointCloud& 
     const double inv_voxel = 1.0 / voxel_size_m;
     scratch.entries.resize(input.points.size());
     for (std::size_t i = 0; i < input.points.size(); ++i) {
-        const Eigen::Vector3d& p     = input.points[i].xyz;
+        const Eigen::Vector3d&         p     = input.points[i].xyz;
         VoxelDownsampleScratch::Entry& entry = scratch.entries[i];
-        entry.x     = static_cast<std::int64_t>(std::floor(p.x() * inv_voxel));
-        entry.y     = static_cast<std::int64_t>(std::floor(p.y() * inv_voxel));
-        entry.z     = static_cast<std::int64_t>(std::floor(p.z() * inv_voxel));
-        entry.index = static_cast<std::uint32_t>(i);
+        entry.x                              = static_cast<std::int64_t>(std::floor(p.x() * inv_voxel));
+        entry.y                              = static_cast<std::int64_t>(std::floor(p.y() * inv_voxel));
+        entry.z                              = static_cast<std::int64_t>(std::floor(p.z() * inv_voxel));
+        entry.index                          = static_cast<std::uint32_t>(i);
     }
 
     // 2. Group the points of each voxel together. Sorting needs no hash map (no allocation per call) and makes the

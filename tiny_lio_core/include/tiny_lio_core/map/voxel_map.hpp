@@ -20,7 +20,7 @@ namespace tiny_lio_core::map {
 // The map never removes voxels yet: it grows with the explored area (sliding window: later, with data).
 class VoxelMap
 {
-public:
+  public:
     explicit VoxelMap(const OctoTreeParams& params) : params_(params) {}
 
     // Adds a batch of points (e.g. one scan, already in the world frame, with their covariance in the
@@ -42,7 +42,7 @@ public:
     std::size_t           num_voxels() const { return voxels_.size(); }
     const OctoTreeParams& params() const { return params_; }
 
-private:
+  private:
     OctoTreeParams params_;
 
     // Node-based container: the OctoNode of a voxel does not move when other voxels are inserted

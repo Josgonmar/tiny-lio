@@ -90,6 +90,7 @@
         map: false                   # accumulated map, for visualization (see default.yaml)
         map_rate_hz: 1.0
         map_voxel_size_m: 0.2
+        map_save_dir: "."            # saved here as PCD when the node stops, "": not saved
 
       dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
         rate_hz: 3.0                 # [Hz] redraws per second

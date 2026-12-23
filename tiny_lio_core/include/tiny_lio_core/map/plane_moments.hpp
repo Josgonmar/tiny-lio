@@ -100,8 +100,8 @@ Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const PlaneMome
 
 // Compact version of `map_point`, to be kept in the node centered at `node_center` [m] (world frame).
 //
-// node_center MUST be the center of the node that will hold the point: StoredPoint does not remember it, so with another
-// one the point ends up in the wrong place with no error.
+// node_center MUST be the center of the node that will hold the point: StoredPoint does not remember it, so with
+// another one the point ends up in the wrong place with no error.
 StoredPoint to_stored_point(const MapPoint& map_point, const Eigen::Vector3d& node_center);
 
 } // namespace tiny_lio_core::map

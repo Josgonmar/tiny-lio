@@ -23,20 +23,15 @@ constexpr double kNsToSec     = 1e-9;
 std::size_t datatype_size(std::uint8_t datatype) noexcept
 {
     switch (datatype) {
-    case PointField::INT8:
-    case PointField::UINT8:
-        return 1;
-    case PointField::INT16:
-    case PointField::UINT16:
-        return 2;
-    case PointField::INT32:
-    case PointField::UINT32:
-    case PointField::FLOAT32:
-        return 4;
-    case PointField::FLOAT64:
-        return 8;
-    default:
-        return 0; // unknown
+        case PointField::INT8:
+        case PointField::UINT8: return 1;
+        case PointField::INT16:
+        case PointField::UINT16: return 2;
+        case PointField::INT32:
+        case PointField::UINT32:
+        case PointField::FLOAT32: return 4;
+        case PointField::FLOAT64: return 8;
+        default: return 0; // unknown
     }
 }
 
@@ -58,15 +53,15 @@ double read_field(const std::uint8_t* point, const FieldAccessor& field) noexcep
 {
     const std::uint8_t* data = point + field.offset;
     switch (field.datatype) {
-    case PointField::INT8: return read_as<std::int8_t>(data);
-    case PointField::UINT8: return read_as<std::uint8_t>(data);
-    case PointField::INT16: return read_as<std::int16_t>(data);
-    case PointField::UINT16: return read_as<std::uint16_t>(data);
-    case PointField::INT32: return read_as<std::int32_t>(data);
-    case PointField::UINT32: return read_as<std::uint32_t>(data);
-    case PointField::FLOAT32: return read_as<float>(data);
-    case PointField::FLOAT64: return read_as<double>(data);
-    default: return std::numeric_limits<double>::quiet_NaN();
+        case PointField::INT8: return read_as<std::int8_t>(data);
+        case PointField::UINT8: return read_as<std::uint8_t>(data);
+        case PointField::INT16: return read_as<std::int16_t>(data);
+        case PointField::UINT16: return read_as<std::uint16_t>(data);
+        case PointField::INT32: return read_as<std::int32_t>(data);
+        case PointField::UINT32: return read_as<std::uint32_t>(data);
+        case PointField::FLOAT32: return read_as<float>(data);
+        case PointField::FLOAT64: return read_as<double>(data);
+        default: return std::numeric_limits<double>::quiet_NaN();
     }
 }
 
@@ -107,10 +102,10 @@ bool fits(const FieldAccessor& field, std::uint32_t point_step) noexcept
 const char* to_string(LidarType type) noexcept
 {
     switch (type) {
-    case LidarType::Ouster: return "Ouster";
-    case LidarType::Velodyne: return "Velodyne";
-    case LidarType::HesaiOrRobosense: return "Hesai/RoboSense";
-    case LidarType::Livox: return "Livox (PointCloud2)";
+        case LidarType::Ouster: return "Ouster";
+        case LidarType::Velodyne: return "Velodyne";
+        case LidarType::HesaiOrRobosense: return "Hesai/RoboSense";
+        case LidarType::Livox: return "Livox (PointCloud2)";
     }
     return "unknown";
 }
@@ -177,7 +172,8 @@ std::optional<CloudLayout> detect_cloud_layout(const sensor_msgs::msg::PointClou
         }
     } else {
         error = "the cloud has no per-point time field ('t', 'time', 'offset_time' or 'timestamp'), so it cannot be "
-                "deskewed (fields: " + field_names(msg) + ")";
+                "deskewed (fields: "
+              + field_names(msg) + ")";
         return std::nullopt;
     }
 
@@ -196,8 +192,10 @@ std::optional<CloudLayout> detect_cloud_layout(const sensor_msgs::msg::PointClou
 }
 
 bool from_ros_cloud(
-        const sensor_msgs::msg::PointCloud2& msg, const CloudLayout& layout, tiny_lio_core::lidar::PointCloud& out,
-        std::string& error)
+        const sensor_msgs::msg::PointCloud2& msg,
+        const CloudLayout&                   layout,
+        tiny_lio_core::lidar::PointCloud&    out,
+        std::string&                         error)
 {
     out.points.clear();
     out.start_time_sec = to_seconds(msg.header.stamp);
@@ -213,7 +211,8 @@ bool from_ros_cloud(
         }
     }
     const std::size_t width = msg.width;
-    if (msg.row_step < width * msg.point_step || msg.data.size() < static_cast<std::size_t>(msg.row_step) * msg.height) {
+    if (msg.row_step < width * msg.point_step
+        || msg.data.size() < static_cast<std::size_t>(msg.row_step) * msg.height) {
         error = "inconsistent PointCloud2: data, row_step, width and height do not agree";
         return false;
     }
@@ -228,7 +227,8 @@ bool from_ros_cloud(
         for (std::size_t col = 0; col < width; ++col) {
             const std::uint8_t* point = row_data + col * msg.point_step;
 
-            const Eigen::Vector3d xyz(read_field(point, layout.x), read_field(point, layout.y), read_field(point, layout.z));
+            const Eigen::Vector3d xyz(
+                    read_field(point, layout.x), read_field(point, layout.y), read_field(point, layout.z));
             if (!xyz.allFinite() || xyz.isZero(0.0)) {
                 continue;
             }
@@ -257,8 +257,10 @@ bool from_ros_cloud(
 }
 
 void to_ros_cloud(
-        const tiny_lio_core::lidar::PointCloud& cloud, const Eigen::Isometry3d& T, const std_msgs::msg::Header& header,
-        sensor_msgs::msg::PointCloud2& msg)
+        const tiny_lio_core::lidar::PointCloud& cloud,
+        const Eigen::Isometry3d&                T,
+        const std_msgs::msg::Header&            header,
+        sensor_msgs::msg::PointCloud2&          msg)
 {
     msg.header = header;
     msg.height = 1;
@@ -272,9 +274,9 @@ void to_ros_cloud(
     sensor_msgs::PointCloud2Iterator<float> out_z(msg, "z");
     for (const tiny_lio_core::lidar::Point3D& point : cloud.points) {
         const Eigen::Vector3d p = T * point.xyz;
-        *out_x = static_cast<float>(p.x());
-        *out_y = static_cast<float>(p.y());
-        *out_z = static_cast<float>(p.z());
+        *out_x                  = static_cast<float>(p.x());
+        *out_y                  = static_cast<float>(p.y());
+        *out_z                  = static_cast<float>(p.z());
         ++out_x;
         ++out_y;
         ++out_z;

@@ -2,9 +2,12 @@
 
 #include <cmath>
 #include <cstdint>
-#include <stdexcept>
-
+#include <cstring>
+#include <fstream>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <stdexcept>
+#include <system_error>
+#include <vector>
 
 #include "tiny_lio_ros/msg_conversion.hpp"
 
@@ -39,8 +42,8 @@ void DisplayMap::add_scan(const tiny_lio_core::lidar::PointCloud& scan, const Ei
         return;
     }
 
-    // Room for the whole scan, cut at the end to the points really added. The vector grows geometrically and never gives
-    // memory back, so most scans do not allocate.
+    // Room for the whole scan, cut at the end to the points really added. The vector grows geometrically and never
+    // gives memory back, so most scans do not allocate.
     const std::size_t                old_size = num_points();
     sensor_msgs::PointCloud2Modifier modifier(msg_);
     modifier.resize(old_size + scan.points.size());
@@ -65,6 +68,40 @@ void DisplayMap::add_scan(const tiny_lio_core::lidar::PointCloud& scan, const Ei
         ++added;
     }
     modifier.resize(old_size + added);
+}
+
+bool DisplayMap::save_pcd(const std::filesystem::path& path, std::string& error) const
+{
+    // The message pads every point to 16 bytes; the file has only x, y, z, which are the first 12.
+    constexpr std::size_t kPointBytes = 3 * sizeof(float);
+    std::vector<char>     points(num_points() * kPointBytes);
+    for (std::size_t i = 0; i < num_points(); ++i) {
+        std::memcpy(points.data() + i * kPointBytes, msg_.data.data() + i * msg_.point_step, kPointBytes);
+    }
+
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        file << "# .PCD v0.7 - Point Cloud Data file format\n"
+             << "VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n"
+             << "WIDTH " << num_points() << "\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\n"
+             << "POINTS " << num_points() << "\nDATA binary\n";
+        file.write(points.data(), static_cast<std::streamsize>(points.size()));
+        file.close(); // the last bytes are written here: check the errors after it
+        if (!file) {
+            error = "cannot write " + temporary.string();
+            return false;
+        }
+    }
+
+    std::error_code rename_error;
+    std::filesystem::rename(temporary, path, rename_error);
+    if (rename_error) {
+        error = "cannot create " + path.string() + ": " + rename_error.message();
+        return false;
+    }
+    return true;
 }
 
 } // namespace tiny_lio_ros

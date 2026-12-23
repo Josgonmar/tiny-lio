@@ -86,7 +86,7 @@ Driver layouts change between versions. If detection fails, the node logs the fi
 | `odometry` | `nav_msgs/Odometry` | filter output at LiDAR rate, stamped at the end of each scan |
 | `odometry/imu` | `nav_msgs/Odometry` | IMU-rate prediction from the last update |
 | `cloud_registered` | `sensor_msgs/PointCloud2` | the deskewed scan in the `odom` frame (only when subscribed) |
-| `map` | `sensor_msgs/PointCloud2` | the accumulated scans in the `odom` frame, for visualization (only with `publish.map: true`) |
+| `map` | `sensor_msgs/PointCloud2` | the accumulated scans in the `odom` frame, for visualization (only with `publish.map: true`). Saved as a PCD file in `publish.map_save_dir` when the node stops (Ctrl+C) |
 | TF `odom` → `imu_link` | | from `odometry/imu`, or from `odometry` if `publish.tf_at_imu_rate: false` |
 
 Both odometries describe the IMU:

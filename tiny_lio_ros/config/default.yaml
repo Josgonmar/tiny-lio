@@ -79,6 +79,8 @@
         map: false                   # map: the accumulated scans in the odom frame, for visualization. Built in its own thread
         map_rate_hz: 1.0             # [Hz] each message contains the whole map: keep it low
         map_voxel_size_m: 0.2        # [m] one point is kept per voxel of this side (16 bytes each)
+        map_save_dir: "."            # with map: true, saved here as tiny_lio_map_<date>_<time>.pcd when the node stops
+                                     # (Ctrl+C). Relative to where it was launched; "~" is not expanded. "": not saved
 
       dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
         rate_hz: 1.0                 # [Hz] redraws per second

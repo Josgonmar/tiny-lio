@@ -13,9 +13,9 @@ namespace tiny_lio_core::lidar {
 // deskewing that follows is still exact for every point that survives.
 struct ScanFilterParams
 {
-    double min_range_m  = 0.0;                                      // "blind": drop |p_L| < this [m] (the robot itself)
+    double min_range_m  = 0.0;                                     // "blind": drop |p_L| < this [m] (the robot itself)
     double max_range_m  = std::numeric_limits<double>::infinity(); // drop |p_L| > this [m]
-    int    keep_every_n = 1;                                        // keep 1 of every N raw points (by index), N >= 1
+    int    keep_every_n = 1;                                       // keep 1 of every N raw points (by index), N >= 1
 };
 
 // Copies into `output` the points of `raw` that pass, in their original order:
@@ -57,6 +57,9 @@ struct VoxelDownsampleScratch
 // output.start_time_sec = input.start_time_sec. output must be a different object from input.
 // Precondition: finite coordinates (run filter_scan first).
 void voxel_downsample(
-        const PointCloud& input, double voxel_size_m, PointCloud& output, VoxelDownsampleScratch& scratch);
+        const PointCloud&       input,
+        double                  voxel_size_m,
+        PointCloud&             output,
+        VoxelDownsampleScratch& scratch);
 
 } // namespace tiny_lio_core::lidar

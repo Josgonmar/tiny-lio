@@ -1,13 +1,13 @@
 #include "tiny_lio_ros/dashboard.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <thread>
-
-#include <unistd.h>
 
 #include "tiny_lio_ros/msg_conversion.hpp"
 
@@ -23,9 +23,9 @@ constexpr double kCpuPeriodSecs  = 1.0; // interval of one CPU usage sample [s]
 constexpr double kRadToDeg       = 180.0 / 3.14159265358979323846;
 
 // ANSI escape sequences
-constexpr const char* kHome      = "\x1b[H";  // cursor to the top-left corner
-constexpr const char* kClearLine = "\x1b[K";  // erase the rest of the line
-constexpr const char* kClearDown = "\x1b[J";  // erase the rest of the screen
+constexpr const char* kHome      = "\x1b[H"; // cursor to the top-left corner
+constexpr const char* kClearLine = "\x1b[K"; // erase the rest of the line
+constexpr const char* kClearDown = "\x1b[J"; // erase the rest of the screen
 constexpr const char* kReset     = "\x1b[0m";
 constexpr const char* kBold      = "\x1b[1m";
 constexpr const char* kDim       = "\x1b[2m";
@@ -56,11 +56,25 @@ void section(std::string& out, const char* title, const char* note)
 }
 
 // One row of the state table: a 3-vector with its standard deviations.
-void vector_row(std::string& out, const char* name, const char* unit, const Eigen::Vector3d& value,
-                const Eigen::Vector3d& sigma)
+void vector_row(
+        std::string&           out,
+        const char*            name,
+        const char*            unit,
+        const Eigen::Vector3d& value,
+        const Eigen::Vector3d& sigma)
 {
-    line(out, " %-14s %-7s %+9.4f %+9.4f %+9.4f   %s%.1e %.1e %.1e%s", name, unit, value.x(), value.y(), value.z(), kDim,
-         sigma.x(), sigma.y(), sigma.z(), kReset);
+    line(out,
+         " %-14s %-7s %+9.4f %+9.4f %+9.4f   %s%.1e %.1e %.1e%s",
+         name,
+         unit,
+         value.x(),
+         value.y(),
+         value.z(),
+         kDim,
+         sigma.x(),
+         sigma.y(),
+         sigma.z(),
+         kReset);
 }
 
 Eigen::Vector3d sigmas(const State::Cov& P, int index)
@@ -118,9 +132,9 @@ double process_memory_mb() noexcept
     if (file == nullptr) {
         return 0.0;
     }
-    long total = 0;
-    long resident = 0;
-    const int read = std::fscanf(file, "%ld %ld", &total, &resident);
+    long      total    = 0;
+    long      resident = 0;
+    const int read     = std::fscanf(file, "%ld %ld", &total, &resident);
     std::fclose(file);
     return read == 2 ? static_cast<double>(resident) * static_cast<double>(sysconf(_SC_PAGESIZE)) / (1024.0 * 1024.0)
                      : 0.0;
@@ -140,8 +154,12 @@ void Dashboard::add_lidar(double stamp_sec, double wall_sec)
     data_.lidar.add(stamp_sec, wall_sec);
 }
 
-void Dashboard::add_scan(const tiny_lio_core::filter::ScanResult& result, const State::Cov& covariance,
-                         const Eigen::Vector3d& angular_velocity, double filter_ms, std::size_t map_voxels)
+void Dashboard::add_scan(
+        const tiny_lio_core::filter::ScanResult& result,
+        const State::Cov&                        covariance,
+        const Eigen::Vector3d&                   angular_velocity,
+        double                                   filter_ms,
+        std::size_t                              map_voxels)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (result.status == tiny_lio_core::filter::ScanStatus::Updated) {
@@ -216,12 +234,12 @@ std::string Dashboard::render(double wall_sec) const
     const char* color  = kGreen;
     if (!d.imu.received_any() || !d.lidar.received_any()) {
         status = !d.imu.received_any() && !d.lidar.received_any() ? "WAITING FOR IMU AND LIDAR"
-                 : !d.imu.received_any()                          ? "WAITING FOR IMU"
+               : !d.imu.received_any()                            ? "WAITING FOR IMU"
                                                                   : "WAITING FOR LIDAR";
         color  = kYellow;
     } else if (d.imu.stale(wall_sec) || d.lidar.stale(wall_sec)) {
         status = d.imu.stale(wall_sec) && d.lidar.stale(wall_sec) ? "NO DATA"
-                 : d.imu.stale(wall_sec)                          ? "IMU SILENT"
+               : d.imu.stale(wall_sec)                            ? "IMU SILENT"
                                                                   : "LIDAR SILENT";
         color  = kRed;
     } else if (!d.initialized) {
@@ -229,7 +247,7 @@ std::string Dashboard::render(double wall_sec) const
         color  = kYellow;
     }
 
-    std::string out = kHome;
+    std::string  out    = kHome;
     const double uptime = std::isnan(d.start_wall_sec) ? 0.0 : wall_sec - d.start_wall_sec;
     line(out, "%s%s tiny-LIO%s  LiDAR-inertial odometry (IEKF on manifolds)", kBold, kCyan, kReset);
     line(out, " status %s%s%s%s    uptime %.0f s", kBold, color, status, kReset, uptime);
@@ -238,34 +256,60 @@ std::string Dashboard::render(double wall_sec) const
     if (!d.initialized) {
         section(out, "STATE", "not initialized yet");
     } else {
-        const State&          x = d.scan.state;
-        const Eigen::Matrix3d R = x.R.rotation();
-        const Eigen::Quaterniond q = x.R.quat();
-        const Eigen::Vector3d v_imu = R.transpose() * x.v;
+        const State&                      x           = d.scan.state;
+        const Eigen::Matrix3d             R           = x.R.rotation();
+        const Eigen::Quaterniond          q           = x.R.quat();
+        const Eigen::Vector3d             v_imu       = R.transpose() * x.v;
         // ZYX Euler angles: R = Rz(yaw) Ry(pitch) Rx(roll)
-        const double roll  = std::atan2(R(2, 1), R(2, 2));
-        const double pitch = -std::asin(std::clamp(R(2, 0), -1.0, 1.0));
-        const double yaw   = std::atan2(R(1, 0), R(0, 0));
+        const double                      roll        = std::atan2(R(2, 1), R(2, 2));
+        const double                      pitch       = -std::asin(std::clamp(R(2, 0), -1.0, 1.0));
+        const double                      yaw         = std::atan2(R(1, 0), R(0, 0));
         // σ of v_I = Rᵀ v includes the uncertainty of R: the same Jacobian as the published twist.
-        const RosJacobian               J           = twist_jacobian_ros(x);
-        const Eigen::Matrix<double, 6, 6> P_twist   = J * d.covariance * J.transpose();
-        const Eigen::Vector3d           sigma_v_imu = P_twist.diagonal().head<3>().cwiseMax(0.0).cwiseSqrt();
+        const RosJacobian                 J           = twist_jacobian_ros(x);
+        const Eigen::Matrix<double, 6, 6> P_twist     = J * d.covariance * J.transpose();
+        const Eigen::Vector3d             sigma_v_imu = P_twist.diagonal().head<3>().cwiseMax(0.0).cwiseSqrt();
 
         char note[64];
         std::snprintf(note, sizeof(note), "last LiDAR update, t = %.3f s", d.scan.time_sec);
         section(out, "STATE", note);
-        line(out, " %s%-22s %9s %9s %9s   %s%s", kDim, "  (W: world, I: IMU)", "x", "y", "z", "std dev (x y z)", kReset);
+        line(out,
+             " %s%-22s %9s %9s %9s   %s%s",
+             kDim,
+             "  (W: world, I: IMU)",
+             "x",
+             "y",
+             "z",
+             "std dev (x y z)",
+             kReset);
         vector_row(out, "position    W", "[m]", x.p, sigmas(d.covariance, State::Idx::P));
         vector_row(out, "velocity    I", "[m/s]", v_imu, sigma_v_imu);
         line(out, " %-14s %-7s %+9.4f", "speed", "[m/s]", x.v.norm());
-        line(out, " %-14s %-7s %+9.4f %+9.4f %+9.4f", "angular vel I", "[rad/s]", d.angular_velocity.x(),
-             d.angular_velocity.y(), d.angular_velocity.z());
+        line(out,
+             " %-14s %-7s %+9.4f %+9.4f %+9.4f",
+             "angular vel I",
+             "[rad/s]",
+             d.angular_velocity.x(),
+             d.angular_velocity.y(),
+             d.angular_velocity.z());
         line(out, " %-22s %+9.5f %+9.5f %+9.5f %+9.5f", "quaternion  W (xyzw)", q.x(), q.y(), q.z(), q.w());
-        line(out, " %-14s %-7s %+9.3f %+9.3f %+9.3f   %s(roll pitch yaw)%s", "attitude    W", "[deg]", roll * kRadToDeg,
-             pitch * kRadToDeg, yaw * kRadToDeg, kDim, kReset);
+        line(out,
+             " %-14s %-7s %+9.3f %+9.3f %+9.3f   %s(roll pitch yaw)%s",
+             "attitude    W",
+             "[deg]",
+             roll * kRadToDeg,
+             pitch * kRadToDeg,
+             yaw * kRadToDeg,
+             kDim,
+             kReset);
         const Eigen::Vector3d sigma_theta = kRadToDeg * sigmas(d.covariance, State::Idx::R);
-        line(out, " %-22s %9.2e %9.2e %9.2e   %s(about the IMU axes)%s", "rotation std dev [deg]", sigma_theta.x(),
-             sigma_theta.y(), sigma_theta.z(), kDim, kReset);
+        line(out,
+             " %-22s %9.2e %9.2e %9.2e   %s(about the IMU axes)%s",
+             "rotation std dev [deg]",
+             sigma_theta.x(),
+             sigma_theta.y(),
+             sigma_theta.z(),
+             kDim,
+             kReset);
         vector_row(out, "gyro bias   I", "[rad/s]", x.bg, sigmas(d.covariance, State::Idx::BG));
         vector_row(out, "accel bias  I", "[m/s^2]", x.ba, sigmas(d.covariance, State::Idx::BA));
         vector_row(out, "gravity     W", "[m/s^2]", x.g, sigmas(d.covariance, State::Idx::G));
@@ -273,36 +317,66 @@ std::string Dashboard::render(double wall_sec) const
     }
 
     section(out, "SCAN", "");
-    line(out, " points   raw %zu  ->  filtered %zu  ->  downsampled %zu", d.scan.points_raw, d.scan.points_filtered,
+    line(out,
+         " points   raw %zu  ->  filtered %zu  ->  downsampled %zu",
+         d.scan.points_raw,
+         d.scan.points_filtered,
          d.scan.points_downsampled);
-    line(out, " update   %d matches, %d iterations%s", d.scan.matches, d.scan.iterations,
+    line(out,
+         " update   %d matches, %d iterations%s",
+         d.scan.matches,
+         d.scan.iterations,
          d.initialized && d.updates > 0 && !d.scan.converged ? " (not converged)" : "");
     line(out, " map      %zu voxels", d.map_voxels);
 
     section(out, "PERFORMANCE", "");
     line(out, " %s%-18s %9s %9s %9s%s", kDim, "", "now", "avg", "max", kReset);
     line(out, " %-18s %9.1f %9.1f %9.1f", "filter     [ms]", d.filter_ms.last, d.filter_ms.mean(), d.filter_ms.max);
-    line(out, " %-18s %9.1f %9.1f %9.1f", "callback   [ms]", d.callback_ms.last, d.callback_ms.mean(),
+    line(out,
+         " %-18s %9.1f %9.1f %9.1f",
+         "callback   [ms]",
+         d.callback_ms.last,
+         d.callback_ms.mean(),
          d.callback_ms.max);
-    line(out, " %-18s %9.0f %9.0f %9.0f   %s100 = one core, of %u%s", "CPU        [%]", d.cpu_percent.last,
-         d.cpu_mean_percent, d.cpu_percent.max, kDim, std::thread::hardware_concurrency(), kReset);
+    line(out,
+         " %-18s %9.0f %9.0f %9.0f   %s100 = one core, of %u%s",
+         "CPU        [%]",
+         d.cpu_percent.last,
+         d.cpu_mean_percent,
+         d.cpu_percent.max,
+         kDim,
+         std::thread::hardware_concurrency(),
+         kReset);
     line(out, " %-18s %9.0f %9.0f %9.0f", "memory     [MB]", d.memory_mb.last, d.memory_mb.mean(), d.memory_mb.max);
     const double lidar_hz = d.lidar.rate_hz(wall_sec);
     if (lidar_hz > 0.0 && d.callback_ms.count > 0) {
         // Share of the time between two scans spent on one of them: above 100 % the node cannot keep up.
         const double average = 0.1 * d.callback_ms.mean() * lidar_hz;
         const double worst   = 0.1 * d.callback_ms.max * lidar_hz;
-        line(out, " real-time load     %s%.0f %%%s of the scan period on average, %.0f %% at worst",
-             worst > 100.0 ? kYellow : kGreen, average, kReset, worst);
+        line(out,
+             " real-time load     %s%.0f %%%s of the scan period on average, %.0f %% at worst",
+             worst > 100.0 ? kYellow : kGreen,
+             average,
+             kReset,
+             worst);
     }
 
     section(out, "HEALTH", "since start");
-    line(out, " updates %zu   not converged %zu   failed %zu   dropped: %zu scans, %zu IMU samples", d.updates,
-         d.not_converged, d.update_failures, d.dropped_scans, d.dropped_imu);
+    line(out,
+         " updates %zu   not converged %zu   failed %zu   dropped: %zu scans, %zu IMU samples",
+         d.updates,
+         d.not_converged,
+         d.update_failures,
+         d.dropped_scans,
+         d.dropped_imu);
     if (d.warning.empty()) {
         line(out, " last warning: none");
     } else {
-        line(out, " %slast warning (%.0f s ago): %s%s", kYellow, wall_sec - d.warning_wall_sec, d.warning.c_str(),
+        line(out,
+             " %slast warning (%.0f s ago): %s%s",
+             kYellow,
+             wall_sec - d.warning_wall_sec,
+             d.warning.c_str(),
              kReset);
     }
     line(out, "%s%s%s%s", kDim, kRule, kReset, kClearDown);

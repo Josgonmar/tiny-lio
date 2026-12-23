@@ -1,12 +1,11 @@
 #pragma once
 
+#include <Eigen/Dense>
 #include <cstddef>
 #include <deque>
 #include <limits>
 #include <mutex>
 #include <string>
-
-#include <Eigen/Dense>
 
 #include "tiny_lio_core/filter/lio_pipeline.hpp"
 #include "tiny_lio_core/state/state.hpp"
@@ -39,7 +38,7 @@ class RateMeter
     bool   stale(double wall_sec) const noexcept;
 
   private:
-    std::deque<double> stamps_;             // within the last window of sensor time [s]
+    std::deque<double> stamps_; // within the last window of sensor time [s]
     double             last_wall_sec_ = 0.0;
 };
 
@@ -58,11 +57,12 @@ class Dashboard
     void add_lidar(double stamp_sec, double wall_sec);
 
     // One scan that was Initialized or Updated. angular_velocity: ω_I = ω_m − b_g at the end of the scan [rad/s].
-    void add_scan(const tiny_lio_core::filter::ScanResult& result,
-                  const tiny_lio_core::state::State::Cov& covariance,
-                  const Eigen::Vector3d&                  angular_velocity,
-                  double                                  filter_ms,
-                  std::size_t                             map_voxels);
+    void add_scan(
+            const tiny_lio_core::filter::ScanResult& result,
+            const tiny_lio_core::state::State::Cov&  covariance,
+            const Eigen::Vector3d&                   angular_velocity,
+            double                                   filter_ms,
+            std::size_t                              map_voxels);
 
     // Wall time of one LiDAR callback that processed a scan, without the wait for the IMU [ms].
     void add_callback_time(double callback_ms);
@@ -85,12 +85,12 @@ class Dashboard
         RateMeter imu;
         RateMeter lidar;
 
-        bool                             initialized = false;
-        tiny_lio_core::filter::ScanResult scan;       // the last one
-        tiny_lio_core::state::State::Cov covariance = tiny_lio_core::state::State::Cov::Zero();
-        Eigen::Vector3d                  angular_velocity = Eigen::Vector3d::Zero();
-        double                           path_length_m    = 0.0;
-        std::size_t                      map_voxels       = 0;
+        bool                              initialized = false;
+        tiny_lio_core::filter::ScanResult scan; // the last one
+        tiny_lio_core::state::State::Cov  covariance       = tiny_lio_core::state::State::Cov::Zero();
+        Eigen::Vector3d                   angular_velocity = Eigen::Vector3d::Zero();
+        double                            path_length_m    = 0.0;
+        std::size_t                       map_voxels       = 0;
 
         RunningStats filter_ms;   // process_scan, updates only
         RunningStats callback_ms; // conversion + filter + publishing
@@ -107,7 +107,7 @@ class Dashboard
         double       start_cpu_sec  = 0.0;
         double       last_wall_sec  = 0.0;
         double       last_cpu_sec   = 0.0;
-        RunningStats cpu_percent;   // of one core
+        RunningStats cpu_percent;            // of one core
         double       cpu_mean_percent = 0.0; // total CPU time / total wall time
         RunningStats memory_mb;
     };

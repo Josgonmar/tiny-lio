@@ -90,8 +90,8 @@ struct ScanResult
     std::size_t points_downsampled = 0; // after the voxel downsampling (the points used by the update and the map)
 };
 
-// LiDAR-inertial odometry for one robot: the whole chain of the filter in one object, with no ROS types. Not thread-safe:
-// the caller serializes add_imu and process_scan (which uses params.num_threads threads inside).
+// LiDAR-inertial odometry for one robot: the whole chain of the filter in one object, with no ROS types. Not
+// thread-safe: the caller serializes add_imu and process_scan (which uses params.num_threads threads inside).
 //
 //   IMU samples ──► propagate_to_time ──► prior (x⁻, P⁻) + pose buffer
 //   scan ─────────► deskew_pointcloud (pose buffer) ──► iekf_update (x⁻, P⁻, map) ──► (x⁺, P⁺)
