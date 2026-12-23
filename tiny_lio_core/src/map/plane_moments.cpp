@@ -63,11 +63,9 @@ Eigen::Matrix3d unpack_symmetric(const PackedSym3& packed)
     return matrix;
 }
 
-void PlaneMoments::add(const MapPoint& point, const Eigen::Vector3d& origin)
+void PlaneMoments::add(const Eigen::Vector3d& r, const PackedSym3& cov)
 {
-    const Eigen::Vector3d r   = point.position - origin;
-    const PackedSym3      rr  = pack_symmetric(r * r.transpose());
-    const PackedSym3      cov = pack_symmetric(point.covariance);
+    const PackedSym3 rr = pack_symmetric(r * r.transpose());
 
     num_points += 1.0;
     sum_r += r;
@@ -75,6 +73,12 @@ void PlaneMoments::add(const MapPoint& point, const Eigen::Vector3d& origin)
     sum_cov += cov;
     sum_r_cov += r * cov.transpose();   // (3×1)(1×6)
     sum_rr_cov += rr * cov.transpose(); // (6×1)(1×6)
+}
+
+void PlaneMoments::add(const StoredPoint& point)
+{
+    // Only the storage is in float: the sums are accumulated in double.
+    add(point.offset_center.cast<double>(), point.packed_cov.cast<double>());
 }
 
 CenteredMoments center_moments(const PlaneMoments& moments)
@@ -111,9 +115,9 @@ std::optional<Plane> fit_plane(const PlaneMoments& moments, const Eigen::Vector3
         return std::nullopt;
 
     Plane plane;
-    plane.center       = origin + centered.mean_offset; // d = c − o, so c = o + d (world frame)
-    plane.eigenvalues  = solver.eigenvalues();
-    plane.eigenvectors = solver.eigenvectors();
+    plane.center        = origin + centered.mean_offset; // d = c − o, so c = o + d (world frame)
+    plane.eigenvalues   = solver.eigenvalues();
+    plane.eigenvectors  = solver.eigenvectors();
     // (eigenvalues(0) may be −1e-20 from rounding: still fine for these comparisons)
     // The gap condition guarantees that the floor in plane_covariance never has to act on a plane.
     const double gap_m2 = plane.eigenvalues(1) - plane.eigenvalues(0);
@@ -179,6 +183,17 @@ Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const PlaneMome
     plane_cov.bottomLeftCorner<3, 3>()  = cross_cov.transpose();
     plane_cov.bottomRightCorner<3, 3>() = center_cov;
     return plane_cov;
+}
+
+StoredPoint to_stored_point(const MapPoint& map_point, const Eigen::Vector3d& node_center)
+{
+    StoredPoint stored_point;
+    // Subtract in double and THEN cast: far from the world origin a float cannot hold a position.
+    stored_point.offset_center   = (map_point.position - node_center).cast<float>();
+    stored_point.sensor_position = map_point.sensor_position.cast<float>();
+    stored_point.packed_cov      = pack_symmetric(map_point.covariance).cast<float>();
+
+    return stored_point;
 }
 
 } // namespace tiny_lio_core::map

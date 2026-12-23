@@ -54,7 +54,7 @@ struct OctoTreeParams
 // was seen from.
 struct Face
 {
-    std::vector<MapPoint>       points;  // kept for a future split: the children need them
+    std::vector<StoredPoint>    points;  // kept for a future split: the children need them. Offsets from center_W
     PlaneMoments                moments; // running sums over `points` about the node's center_W: updated with every point
     Plane                       plane;                                                  // valid only if plane.is_plane
     Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
@@ -103,6 +103,9 @@ PlaneFitParams plane_fit_params_for_layer(const OctoTreeParams& params, int laye
 // set when point ≥ center on that axis (>= : the lower face belongs to the lower half, as in VoxelIndex).
 // So child = 4 [x ≥ cx] + 2 [y ≥ cy] + [z ≥ cz], in 0..7.
 int child_index(const Eigen::Vector3d& center, const Eigen::Vector3d& point);
+
+// The same, from the offset of the point from the center, r = point − center:  x ≥ cx  <=>  r_x ≥ 0.
+int child_index(const Eigen::Vector3f& offset_center);
 
 // Center of child `index` (0..7) of a node with center `parent_center` and layer `parent_layer`: a quarter
 // of the parent side away on each axis, + where the bit of `index` is set, − where it is not.

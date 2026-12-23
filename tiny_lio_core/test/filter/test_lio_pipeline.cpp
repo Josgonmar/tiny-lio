@@ -4,6 +4,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -24,6 +25,8 @@ using tiny_lio_core::lidar::Point3D;
 using tiny_lio_core::lidar::PointCloud;
 using tiny_lio_core::map::MapPoint;
 using tiny_lio_core::map::OctoNode;
+using tiny_lio_core::map::StoredPoint;
+using tiny_lio_core::map::unpack_symmetric;
 using tiny_lio_core::map::VoxelMap;
 using tiny_lio_core::state::ImuSample;
 using tiny_lio_core::state::State;
@@ -94,19 +97,26 @@ void feed_imu(LioPipeline& lio, int first, int last, const Eigen::Vector3d& acce
 
 const Eigen::Vector3d kLevelAccel(0.0, 0.0, kGravity);  // a level IMU at rest reads the reaction to gravity
 
-// The stored copy of the map point at `position` (the leaf of that position holds the points inserted in it), or nullptr.
-const MapPoint* find_stored_point(const VoxelMap& map, const Eigen::Vector3d& position, double tolerance_m)
+constexpr double kStoredTolM = 1e-7;  // the map keeps the offsets of its points as floats (< 3e-8 m per coordinate)
+
+// The stored copy of the map point at `position` (the leaf of that position holds the points inserted in it),
+// back in the world frame, or nullopt.
+std::optional<MapPoint> find_stored_point(const VoxelMap& map, const Eigen::Vector3d& position, double tolerance_m)
 {
     const OctoNode* leaf = map.find_leaf(position);
     if (leaf == nullptr) {
-        return nullptr;
+        return std::nullopt;
     }
-    for (const MapPoint& stored : leaf->face.points) {
-        if ((stored.position - position).norm() < tolerance_m) {
-            return &stored;
+    for (const StoredPoint& stored : leaf->face.points) {
+        MapPoint point;
+        point.position        = leaf->center_W + stored.offset_center.cast<double>();
+        point.covariance      = unpack_symmetric(stored.packed_cov.cast<double>());
+        point.sensor_position = stored.sensor_position.cast<double>();
+        if ((point.position - position).norm() < tolerance_m) {
+            return point;
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 class LioPipelineTest : public ::testing::Test
@@ -235,10 +245,10 @@ TEST_F(LioPipelineTest, TheFirstMapCarriesThePoseUncertaintyOfTheInitialCovarian
 
     int checked = 0;
     for (const MapPoint& want : expected) {
-        const MapPoint* stored = find_stored_point(lio.map(), want.position, 1e-9);
-        ASSERT_NE(stored, nullptr);
+        const std::optional<MapPoint> stored = find_stored_point(lio.map(), want.position, kStoredTolM);
+        ASSERT_TRUE(stored);
         const double scale = want.covariance.cwiseAbs().maxCoeff();
-        EXPECT_LT((stored->covariance - want.covariance).cwiseAbs().maxCoeff(), 1e-9 * scale);
+        EXPECT_LT((stored->covariance - want.covariance).cwiseAbs().maxCoeff(), 1e-6 * scale);
         ++checked;
     }
     EXPECT_EQ(checked, static_cast<int>(scan.points.size()));
@@ -367,8 +377,8 @@ TEST_F(LioPipelineTest, TheScanIsInsertedWithTheUpdatedStateAndItsPosteriorPoseC
 
     int found = 0;
     for (const MapPoint& want : expected) {
-        const MapPoint* stored = find_stored_point(lio.map(), want.position, 1e-9);
-        if (stored == nullptr) {
+        const std::optional<MapPoint> stored = find_stored_point(lio.map(), want.position, kStoredTolM);
+        if (!stored) {
             continue;  // a point within rounding of a voxel border may be looked up in the neighbour voxel
         }
         ++found;

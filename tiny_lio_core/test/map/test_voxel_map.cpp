@@ -18,6 +18,9 @@ namespace {
 constexpr double   kTol  = 1e-9;
 constexpr unsigned kSeed = 11; // fixed: the tests are deterministic
 
+// For the positions of the planes: the map keeps the offsets of its points as floats (rounding < 3e-8 m per coordinate).
+constexpr double kStoredTolM = 1e-7;
+
 MapPoint make_point(const Eigen::Vector3d& position)
 {
     MapPoint point;
@@ -121,7 +124,7 @@ TEST(VoxelMapTest, AFloorGivesOnePlanePerVoxel)
             ASSERT_NE(leaf, nullptr) << "voxel " << x << ", " << y;
             ASSERT_TRUE(leaf->face.plane.is_plane) << "voxel " << x << ", " << y;
             EXPECT_NEAR(normal_alignment(*leaf, Eigen::Vector3d::UnitZ()), 1.0, kTol);
-            EXPECT_NEAR(leaf->face.plane.center.z(), 0.2, kTol);
+            EXPECT_NEAR(leaf->face.plane.center.z(), 0.2, kStoredTolM);
         }
     }
 }

@@ -27,10 +27,24 @@ OctoNode& get_or_create_child(OctoNode& parent, int index, const OctoTreeParams&
 }
 
 // The ONLY way to add a point to a face: the running sums must always describe exactly its points.
-void add_point(Face& face, const MapPoint& point, const Eigen::Vector3d& node_center)
+// The offset of `point` must be measured from the center of the node of the face.
+void add_point(Face& face, const StoredPoint& point)
 {
     face.points.push_back(point);
-    face.moments.add(point, node_center);
+    face.moments.add(point);
+}
+
+// `point`, stored in a node centered at `old_center`, as stored in a node centered at `new_center`:
+//
+//   r_new = p − c_new = r_old − (c_new − c_old)
+//
+// The world position p is not needed. The centers of a node and its child are only a quarter of a side away, so their
+// difference (computed in double) fits in a float.
+StoredPoint move_to_node(const StoredPoint& point, const Eigen::Vector3d& old_center, const Eigen::Vector3d& new_center)
+{
+    StoredPoint moved = point;
+    moved.offset_center -= (new_center - old_center).cast<float>();
+    return moved;
 }
 
 // Is the sensor on the side `leaf.face` is seen from? The two faces are parallel and opposite, so if only back_face has
@@ -55,8 +69,8 @@ void split(OctoNode& node, const OctoTreeParams& params)
 
     // Count first so each child allocates once (no reallocation while pushing).
     std::array<std::size_t, kNumChildren> points_per_child{};
-    for (const MapPoint& point : node.face.points)
-        ++points_per_child[static_cast<std::size_t>(child_index(node.center_W, point.position))];
+    for (const StoredPoint& point : node.face.points)
+        ++points_per_child[static_cast<std::size_t>(child_index(point.offset_center))];
 
     for (int i = 0; i < kNumChildren; ++i) {
         const std::size_t count = points_per_child[static_cast<std::size_t>(i)];
@@ -64,9 +78,9 @@ void split(OctoNode& node, const OctoTreeParams& params)
             get_or_create_child(node, i, params).face.points.reserve(count);
     }
 
-    for (const MapPoint& point : node.face.points) {
-        OctoNode& child = get_or_create_child(node, child_index(node.center_W, point.position), params);
-        add_point(child.face, point, child.center_W);
+    for (const StoredPoint& point : node.face.points) {
+        OctoNode& child = get_or_create_child(node, child_index(point.offset_center), params);
+        add_point(child.face, move_to_node(point, node.center_W, child.center_W));
         child.needs_refit = true;
     }
 
@@ -97,7 +111,7 @@ FitResult fit_face(Face& face, const Eigen::Vector3d& node_center, const PlaneFi
 
     // Before the covariance, which depends on the sign of n. The first point decides the side: once the leaf has a plane,
     // all the points of a face were seen from the same one.
-    orient_towards(face.plane, face.points.front().sensor_position);
+    orient_towards(face.plane, face.points.front().sensor_position.cast<double>());
     face.plane_covariance = plane_covariance(face.plane, face.moments);
     return FitResult::IsPlane;
 }
@@ -115,8 +129,8 @@ FitResult combine(FitResult a, FitResult b)
 // those points to back_face and fits both faces again.
 FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
 {
-    const bool one_side = std::all_of(leaf.face.points.begin(), leaf.face.points.end(), [&](const MapPoint& point) {
-        return belongs_to_front(leaf, point.sensor_position);
+    const bool one_side = std::all_of(leaf.face.points.begin(), leaf.face.points.end(), [&](const StoredPoint& point) {
+        return belongs_to_front(leaf, point.sensor_position.cast<double>());
     });
     if (one_side)
         return FitResult::IsPlane;
@@ -124,8 +138,8 @@ FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
     // The running sums cannot give points back, so both faces are built from zero.
     Face front;
     auto back = std::make_unique<Face>();
-    for (const MapPoint& point : leaf.face.points)
-        add_point(belongs_to_front(leaf, point.sensor_position) ? front : *back, point, leaf.center_W);
+    for (const StoredPoint& point : leaf.face.points)
+        add_point(belongs_to_front(leaf, point.sensor_position.cast<double>()) ? front : *back, point);
 
     const FitResult front_result = fit_face(front, leaf.center_W, fit_params);
     const FitResult back_result  = fit_face(*back, leaf.center_W, fit_params);
@@ -156,6 +170,12 @@ int child_index(const Eigen::Vector3d& center, const Eigen::Vector3d& point)
          | (point.z() >= center.z() ? kBitZ : 0);
 }
 
+int child_index(const Eigen::Vector3f& offset_center)
+{
+    return (offset_center.x() >= 0.0F ? kBitX : 0) | (offset_center.y() >= 0.0F ? kBitY : 0)
+         | (offset_center.z() >= 0.0F ? kBitZ : 0);
+}
+
 Eigen::Vector3d child_center(
         const Eigen::Vector3d& parent_center,
         int                    parent_layer,
@@ -182,7 +202,7 @@ void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params)
     if (face.points.size() >= params.max_points_per_node)
         return; // full: drop the point
 
-    add_point(face, point, node->center_W);
+    add_point(face, to_stored_point(point, node->center_W));
     node->needs_refit = true;
 }
 
@@ -217,7 +237,7 @@ void refit(OctoNode& root, const OctoTreeParams& params)
 
     // It cannot split and neither face is a plane any more: back to a single face (see OctoNode).
     if (root.back_face && !root.face.plane.is_plane && !root.back_face->plane.is_plane) {
-        for (const MapPoint& point : root.back_face->points) add_point(root.face, point, root.center_W);
+        for (const StoredPoint& point : root.back_face->points) add_point(root.face, point);
         root.back_face.reset();
     }
 }

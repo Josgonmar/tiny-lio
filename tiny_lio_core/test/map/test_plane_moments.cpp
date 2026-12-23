@@ -21,6 +21,8 @@ using tiny_lio_core::map::Plane;
 using tiny_lio_core::map::plane_covariance;
 using tiny_lio_core::map::PlaneFitParams;
 using tiny_lio_core::map::PlaneMoments;
+using tiny_lio_core::map::StoredPoint;
+using tiny_lio_core::map::to_stored_point;
 using tiny_lio_core::map::unpack_symmetric;
 
 constexpr int    kNumPoints   = 200;
@@ -56,7 +58,9 @@ std::vector<MapPoint> make_points()
 PlaneMoments accumulate(const std::vector<MapPoint>& points)
 {
     PlaneMoments moments;
-    for (const MapPoint& point : points) moments.add(point, kNodeCenter);
+    for (const MapPoint& point : points) {
+        moments.add(point.position - kNodeCenter, pack_symmetric(point.covariance));
+    }
     return moments;
 }
 
@@ -246,6 +250,52 @@ TEST(PlaneMoments, FitNeedsEnoughPoints)
     EXPECT_FALSE(fit_plane(PlaneMoments{}, kNodeCenter, params).has_value());
     points.resize(kMinPointsForPlaneFit - 1);
     EXPECT_FALSE(fit_plane(accumulate(points), kNodeCenter, params).has_value());
+}
+
+// ---------------------------------------------------------------- to_stored_point
+
+// Far from the world origin (~2 km), where consecutive floats are ~1.2e-4 m apart: a world position in float cannot meet
+// kOffsetTolM, the offset from the center can.
+const Eigen::Vector3d kFarNodeCenter(1000.5, -2000.5, 10.5);
+constexpr double      kOffsetTolM         = 1e-6;
+constexpr double      kSensorPositionTolM = 2e-4; // stored in the world frame: only the float spacing above is allowed
+
+MapPoint make_far_point()
+{
+    MapPoint point;
+    point.position = kFarNodeCenter + Eigen::Vector3d(0.123456, -0.234567, 0.345678);
+    point.covariance << 1.0e-4, 4.0e-5, 5.0e-5, //
+            4.0e-5, 2.0e-4, 6.0e-5,             //
+            5.0e-5, 6.0e-5, 3.0e-4;
+    point.sensor_position = Eigen::Vector3d(990.123, -1985.456, 11.789);
+    return point;
+}
+
+TEST(StoredPoint, OffsetGivesBackThePositionFarFromTheOrigin)
+{
+    const MapPoint    point  = make_far_point();
+    const StoredPoint stored = to_stored_point(point, kFarNodeCenter);
+
+    const Eigen::Vector3d position = kFarNodeCenter + stored.offset_center.cast<double>();
+    EXPECT_LE((position - point.position).norm(), kOffsetTolM);
+}
+
+TEST(StoredPoint, CovarianceIsPackedInOrder)
+{
+    const MapPoint    point  = make_far_point();
+    const StoredPoint stored = to_stored_point(point, kFarNodeCenter);
+
+    Eigen::Matrix<float, 6, 1> expected; // 00, 11, 22, 01, 02, 12
+    expected << 1.0e-4F, 2.0e-4F, 3.0e-4F, 4.0e-5F, 5.0e-5F, 6.0e-5F;
+    EXPECT_EQ(stored.packed_cov, expected);
+}
+
+TEST(StoredPoint, SensorPositionStaysInTheWorldFrame)
+{
+    const MapPoint    point  = make_far_point();
+    const StoredPoint stored = to_stored_point(point, kFarNodeCenter);
+
+    EXPECT_LE((stored.sensor_position.cast<double>() - point.sensor_position).norm(), kSensorPositionTolM);
 }
 
 } // namespace

@@ -28,6 +28,9 @@ namespace {
 constexpr double   kTol  = 1e-9;
 constexpr unsigned kSeed = 13; // fixed: the tests are deterministic
 
+// For the positions of the planes: the map keeps the offsets of its points as floats (rounding < 3e-8 m per coordinate).
+constexpr double kStoredTolM = 1e-7;
+
 constexpr double kMapSigmaM   = 0.01; // claimed noise of every map point, per coordinate (isotropic) [m]
 constexpr double kQuerySigmaM = 0.01; // claimed noise of every query point, per coordinate [m]
 
@@ -114,8 +117,8 @@ TEST(CorrespondenceTest, FindsASinglePlane)
     EXPECT_EQ(match->layer, 0);
     EXPECT_NEAR(std::abs(match->plane_normal.dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
     EXPECT_NEAR(match->plane_normal.norm(), 1.0, kTol);
-    EXPECT_NEAR(match->plane_center.z(), 0.0, kTol);
-    EXPECT_NEAR(std::abs(match->residual.value_m), 0.01, kTol);
+    EXPECT_NEAR(match->plane_center.z(), 0.0, kStoredTolM);
+    EXPECT_NEAR(std::abs(match->residual.value_m), 0.01, kStoredTolM);
     EXPECT_GE(match->residual.variance_m2, kQuerySigmaM * kQuerySigmaM); // at least the noise of the query itself
 
     // Same numbers as the pure function on the same leaf.
@@ -216,8 +219,8 @@ TEST(CorrespondenceTest, FindsThePlaneInASiblingOctant)
 
     const std::optional<Correspondence> match = find_correspondence(map, query_at(query_position), GateParams{});
     ASSERT_TRUE(match.has_value());
-    EXPECT_NEAR(match->plane_center.z(), 0.49, kTol);
-    EXPECT_NEAR(std::abs(match->residual.value_m), 0.01, kTol);
+    EXPECT_NEAR(match->plane_center.z(), 0.49, kStoredTolM);
+    EXPECT_NEAR(std::abs(match->residual.value_m), 0.01, kStoredTolM);
     EXPECT_EQ(match->layer, 1);
 }
 
@@ -276,7 +279,7 @@ void expect_precise_plane_wins(double z_precise_m, double z_uncertain_m)
 
     const std::optional<Correspondence> match = find_correspondence(map, query, gate);
     ASSERT_TRUE(match.has_value());
-    EXPECT_NEAR(match->plane_center.z(), z_precise_m, kTol);
+    EXPECT_NEAR(match->plane_center.z(), z_precise_m, kStoredTolM);
     EXPECT_NEAR(match->score, expected_score(precise), kTol);
 }
 
@@ -374,8 +377,8 @@ TEST(CorrespondenceFallbackTest, FindsThePlaneOfTheNeighbouringVoxel)
     const std::optional<Correspondence> match = find_correspondence(map, query_at({0.99, 0.5, 0.5}), GateParams{});
     ASSERT_TRUE(match.has_value());
     EXPECT_NEAR(std::abs(match->plane_normal.x()), 1.0, 1e-6);
-    EXPECT_NEAR(match->plane_center.x(), 1.01, kTol);
-    EXPECT_NEAR(std::abs(match->residual.value_m), 0.02, kTol);
+    EXPECT_NEAR(match->plane_center.x(), 1.01, kStoredTolM);
+    EXPECT_NEAR(std::abs(match->residual.value_m), 0.02, kStoredTolM);
 }
 
 // What it checks: the own voxel does not exist at all (empty), the point is near the face of an occupied one:
@@ -412,7 +415,7 @@ TEST(CorrespondenceFallbackTest, IsNotUsedWhenTheOwnVoxelMatches)
     both.insert_batch(wall_points);
     const std::optional<Correspondence> match = find_correspondence(both, query, GateParams{});
     ASSERT_TRUE(match.has_value());
-    EXPECT_NEAR(match->plane_center.z(), 0.48, kTol); // the floor of the own voxel
+    EXPECT_NEAR(match->plane_center.z(), 0.48, kStoredTolM); // the floor of the own voxel
     EXPECT_LT(match->score, wall_match->score);       // and it is the worse of the two: no comparison was made
 }
 
@@ -477,7 +480,7 @@ TEST(CorrespondenceFallbackTest, UsesTheVoxelSizeOfTheMap)
 
     const std::optional<Correspondence> match = find_correspondence(map, query_at({0.495, 0.25, 0.25}), GateParams{});
     ASSERT_TRUE(match.has_value());
-    EXPECT_NEAR(match->plane_center.x(), 0.505, kTol);
+    EXPECT_NEAR(match->plane_center.x(), 0.505, kStoredTolM);
 }
 
 // A wall of 3 cm, thin enough for the distance gate to accept its wrong side (3 σ ≈ 3 cm or more). A point of the back
@@ -513,8 +516,8 @@ TEST(CorrespondenceTest, APointOnlyMatchesTheSideOfTheWallItsSensorSees)
     const std::optional<Correspondence> back  = find_correspondence(map, back_query, GateParams{});
     ASSERT_TRUE(front.has_value());
     ASSERT_TRUE(back.has_value());
-    EXPECT_NEAR(front->plane_center.x(), kFrontX, kTol);
-    EXPECT_NEAR(back->plane_center.x(), kBackX, kTol);
+    EXPECT_NEAR(front->plane_center.x(), kFrontX, kStoredTolM);
+    EXPECT_NEAR(back->plane_center.x(), kBackX, kStoredTolM);
     EXPECT_NEAR(front->plane_normal.x(), 1.0, kTol);
     EXPECT_NEAR(back->plane_normal.x(), -1.0, kTol);
 }

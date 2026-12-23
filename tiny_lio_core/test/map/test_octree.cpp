@@ -23,12 +23,17 @@ using tiny_lio_core::map::OctoTreeParams;
 using tiny_lio_core::map::plane_covariance;
 using tiny_lio_core::map::plane_fit_params_for_layer;
 using tiny_lio_core::map::refit;
+using tiny_lio_core::map::StoredPoint;
+using tiny_lio_core::map::unpack_symmetric;
 using tiny_lio_core::map::VoxelIndex;
 using tiny_lio_core::map::voxel_center_world;
 
 namespace {
 
 constexpr double   kTol  = 1e-9;
+// For what comes from the stored points: their offsets are floats (rounding < 3e-8 m per coordinate in a 1 m voxel).
+constexpr double kStoredTolM = 1e-7;
+
 constexpr unsigned kSeed = 7; // fixed: the tests are deterministic
 
 constexpr double kPointSigmaM = 0.01; // 1 cm of noise per coordinate, the covariance given to every point
@@ -45,6 +50,20 @@ MapPoint make_point(const Eigen::Vector3d& position)
     point.position   = position;
     point.covariance = kPointSigmaM * kPointSigmaM * Eigen::Matrix3d::Identity();
     return point;
+}
+
+// The points of a face back in the world frame. `node_center`: center of the node that holds them.
+std::vector<MapPoint> to_map_points(const std::vector<StoredPoint>& stored_points, const Eigen::Vector3d& node_center)
+{
+    std::vector<MapPoint> points;
+    for (const StoredPoint& stored : stored_points) {
+        MapPoint point;
+        point.position        = node_center + stored.offset_center.cast<double>();
+        point.covariance      = unpack_symmetric(stored.packed_cov.cast<double>());
+        point.sensor_position = stored.sensor_position.cast<double>();
+        points.push_back(point);
+    }
+    return points;
 }
 
 // Root node of the voxel (0, 0, 0): the cube [0, 1)³, center (0.5, 0.5, 0.5).
@@ -130,8 +149,8 @@ void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
 
     if (node.is_leaf()) {
         EXPECT_LE(node.face.points.size(), params.max_points_per_node);
-        for (const MapPoint& point : node.face.points) {
-            EXPECT_LE((point.position - node.center_W).cwiseAbs().maxCoeff(), half_side_m + kTol);
+        for (const StoredPoint& point : node.face.points) {
+            EXPECT_LE(point.offset_center.cwiseAbs().maxCoeff(), half_side_m + kStoredTolM);
         }
         if (node.face.plane.is_plane) {
             EXPECT_TRUE(is_symmetric_psd(node.face.plane_covariance));
@@ -248,9 +267,9 @@ TEST(OctoTreeTest, OnePlanarSurfaceStaysOneLeaf)
     EXPECT_EQ(root.face.points.size(), 300u);
     ASSERT_TRUE(root.face.plane.is_plane);
     EXPECT_NEAR(std::abs(root.face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
-    EXPECT_NEAR(root.face.plane.center.z(), 0.3, kTol);
+    EXPECT_NEAR(root.face.plane.center.z(), 0.3, kStoredTolM);
 
-    const Matrix6d expected = plane_covariance(root.face.plane, root.face.points);
+    const Matrix6d expected = plane_covariance(root.face.plane, to_map_points(root.face.points, root.center_W));
     EXPECT_LT((root.face.plane_covariance - expected).cwiseAbs().maxCoeff(), kTol);
     EXPECT_TRUE(is_symmetric_psd(root.face.plane_covariance));
     EXPECT_GT(root.face.plane_covariance.cwiseAbs().maxCoeff(), 0.0); // not left at zero
@@ -333,7 +352,7 @@ TEST(OctoTreeTest, APlanarLeafSplitsWhenAnotherSurfaceArrivesLater)
     ASSERT_NE(ground, nullptr);
     ASSERT_TRUE(ground->face.plane.is_plane);
     EXPECT_NEAR(std::abs(ground->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
-    EXPECT_NEAR(ground->face.plane.center.z(), 0.2, kTol);
+    EXPECT_NEAR(ground->face.plane.center.z(), 0.2, kStoredTolM);
 }
 
 // max_points_per_node bounds a leaf: the extra points are dropped, and the ones kept are the first ones.
@@ -346,8 +365,9 @@ TEST(OctoTreeTest, AFullLeafDropsTheExtraPoints)
     for (int i = 0; i < 100; ++i) insert(root, make_point({0.1 + 0.001 * i, 0.2, 0.3}), params);
 
     ASSERT_EQ(root.face.points.size(), 50u);
-    EXPECT_NEAR(root.face.points.front().position.x(), 0.1, kTol);
-    EXPECT_NEAR(root.face.points.back().position.x(), 0.1 + 0.001 * 49, kTol);
+    const std::vector<MapPoint> points = to_map_points(root.face.points, root.center_W);
+    EXPECT_NEAR(points.front().position.x(), 0.1, kStoredTolM);
+    EXPECT_NEAR(points.back().position.x(), 0.1 + 0.001 * 49, kStoredTolM);
 }
 
 // max_layer limits the depth. With 0 the root can never split: two surfaces leave it as a leaf that is
@@ -505,9 +525,10 @@ void expect_face(const OctoNode& leaf, bool front, double expected_x, double exp
     const auto& face = front ? leaf.face : *leaf.back_face;
     EXPECT_EQ(face.points.size(), count);
     ASSERT_TRUE(face.plane.is_plane);
-    EXPECT_NEAR(face.plane.center.x(), expected_x, kTol);
+    EXPECT_NEAR(face.plane.center.x(), expected_x, kStoredTolM);
     EXPECT_NEAR(face.plane.eigenvectors.col(0).x(), expected_normal_x, kTol);
-    EXPECT_LT((face.plane_covariance - plane_covariance(face.plane, face.points)).cwiseAbs().maxCoeff(), kTol);
+    const Matrix6d expected_cov = plane_covariance(face.plane, to_map_points(face.points, leaf.center_W));
+    EXPECT_LT((face.plane_covariance - expected_cov).cwiseAbs().maxCoeff(), kTol);
 }
 
 } // namespace
@@ -646,6 +667,69 @@ TEST(OctoTreeTest, ASplitKeepsThePointsOfBothFaces)
     const OctoNode* wall = find_leaf(root, {kFrontX, 0.8, 0.8});
     ASSERT_NE(wall, nullptr);
     ASSERT_TRUE(wall->back_face);
-    EXPECT_NEAR(wall->face.plane.center.x(), kFrontX, kTol);
-    EXPECT_NEAR(wall->back_face->plane.center.x(), kBackX, kTol);
+    EXPECT_NEAR(wall->face.plane.center.x(), kFrontX, kStoredTolM);
+    EXPECT_NEAR(wall->back_face->plane.center.x(), kBackX, kStoredTolM);
+}
+
+// The octant from the stored offset must be the one from the world position, also on the planes between octants (offset
+// 0: upper half).
+TEST(OctoTreeTest, ChildIndexFromTheOffsetMatchesTheWorldVersion)
+{
+    const Eigen::Vector3d center(0.5, -1.5, 2.5);
+    for (const double x : {-0.25, 0.0, 0.25}) {
+        for (const double y : {-0.25, 0.0, 0.25}) {
+            for (const double z : {-0.25, 0.0, 0.25}) {
+                const Eigen::Vector3d offset(x, y, z);
+                EXPECT_EQ(child_index(offset.cast<float>()), child_index(center, center + offset)) << offset.transpose();
+            }
+        }
+    }
+}
+
+// A split measures the offsets again from the centers of the children, once per layer. The point must stay at the same
+// place in the world, with its own covariance and sensor position, also far from the origin.
+TEST(OctoTreeTest, SplitsKeepThePointsInTheSamePlaceOfTheWorld)
+{
+    const OctoTreeParams params;
+    std::mt19937         rng(kSeed);
+    const VoxelIndex     far_voxel{1000, -2001, 10};
+    OctoNode             root(voxel_center_world(far_voxel, params.voxel_size_m), 0);
+
+    // Points everywhere in the voxel: no node is a plane, so they go down until there are too few or max_layer.
+    std::uniform_real_distribution<double> offset_m(-0.499, 0.499);
+    std::uniform_real_distribution<double> sensor_m(-10.0, 10.0);
+    std::uniform_real_distribution<double> variance_m2(1e-4, 9e-4);
+    std::vector<MapPoint>                  inserted;
+    for (int i = 0; i < 500; ++i) {
+        MapPoint point = make_point(root.center_W + Eigen::Vector3d(offset_m(rng), offset_m(rng), offset_m(rng)));
+        point.covariance.diagonal() << variance_m2(rng), variance_m2(rng), variance_m2(rng);
+        point.sensor_position = root.center_W + Eigen::Vector3d(sensor_m(rng), sensor_m(rng), sensor_m(rng));
+        inserted.push_back(point);
+        insert(root, point, params);
+    }
+    refit(root, params);
+    ASSERT_FALSE(root.is_leaf());
+    ASSERT_EQ(count_points(root), inserted.size());
+
+    constexpr double kSensorTolM     = 2e-4;  // stored in the world frame: consecutive floats are 1.2e-4 m apart at 2 km
+    constexpr double kCovarianceTol  = 1e-10; // [m²], the values are ~1e-4
+    int              deepest_layer   = 0;
+    for (const MapPoint& expected : inserted) {
+        const OctoNode* leaf = find_leaf(root, expected.position);
+        ASSERT_NE(leaf, nullptr);
+        deepest_layer = std::max(deepest_layer, leaf->layer);
+
+        std::vector<MapPoint> points = to_map_points(leaf->face.points, leaf->center_W);
+        if (leaf->back_face) {
+            const std::vector<MapPoint> back = to_map_points(leaf->back_face->points, leaf->center_W);
+            points.insert(points.end(), back.begin(), back.end());
+        }
+        const auto found = std::find_if(points.begin(), points.end(), [&](const MapPoint& point) {
+            return (point.position - expected.position).norm() < kStoredTolM;
+        });
+        ASSERT_NE(found, points.end());
+        EXPECT_LT((found->covariance - expected.covariance).cwiseAbs().maxCoeff(), kCovarianceTol);
+        EXPECT_LT((found->sensor_position - expected.sensor_position).norm(), kSensorTolM);
+    }
+    EXPECT_GE(deepest_layer, 2); // premise: the offsets were moved more than once
 }
