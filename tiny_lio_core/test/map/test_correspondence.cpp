@@ -121,7 +121,7 @@ TEST(CorrespondenceTest, FindsASinglePlane)
     // Same numbers as the pure function on the same leaf.
     const OctoNode* leaf = map.find_leaf(query.position);
     ASSERT_NE(leaf, nullptr);
-    const PointPlaneResidual direct = point_plane_residual(leaf->plane, leaf->plane_covariance, query);
+    const PointPlaneResidual direct = point_plane_residual(leaf->face.plane, leaf->face.plane_covariance, query);
     EXPECT_DOUBLE_EQ(match->residual.value_m, direct.value_m);
     EXPECT_DOUBLE_EQ(match->residual.variance_m2, direct.variance_m2);
     EXPECT_NEAR(match->score, expected_score(direct), kTol);
@@ -212,7 +212,7 @@ TEST(CorrespondenceTest, FindsThePlaneInASiblingOctant)
     const Eigen::Vector3d query_position(0.25, 0.25, 0.5);
     const OctoNode*       containing_leaf = map.find_leaf(query_position);
     ASSERT_NE(containing_leaf, nullptr);
-    ASSERT_GT(containing_leaf->plane.center.z(), 0.5); // premise: the containing octant is the far plane's
+    ASSERT_GT(containing_leaf->face.plane.center.z(), 0.5); // premise: the containing octant is the far plane's
 
     const std::optional<Correspondence> match = find_correspondence(map, query_at(query_position), GateParams{});
     ASSERT_TRUE(match.has_value());
@@ -253,16 +253,16 @@ void expect_precise_plane_wins(double z_precise_m, double z_uncertain_m)
     const OctoNode* leaf_high = map.find_leaf(query_position);
     ASSERT_NE(leaf_low, nullptr);
     ASSERT_NE(leaf_high, nullptr);
-    ASSERT_TRUE(leaf_low->plane.is_plane);
-    ASSERT_TRUE(leaf_high->plane.is_plane);
+    ASSERT_TRUE(leaf_low->face.plane.is_plane);
+    ASSERT_TRUE(leaf_high->face.plane.is_plane);
     const bool      precise_is_low = z_precise_m < 0.5;
     const OctoNode* leaf_precise   = precise_is_low ? leaf_low : leaf_high;
     const OctoNode* leaf_uncertain = precise_is_low ? leaf_high : leaf_low;
 
     const PointPlaneResidual precise =
-            point_plane_residual(leaf_precise->plane, leaf_precise->plane_covariance, query);
+            point_plane_residual(leaf_precise->face.plane, leaf_precise->face.plane_covariance, query);
     const PointPlaneResidual uncertain =
-            point_plane_residual(leaf_uncertain->plane, leaf_uncertain->plane_covariance, query);
+            point_plane_residual(leaf_uncertain->face.plane, leaf_uncertain->face.plane_covariance, query);
 
     const GateParams gate;
     for (const PointPlaneResidual* residual : {&precise, &uncertain})
@@ -316,10 +316,10 @@ TEST(CorrespondenceTest, NonPlanarLeafNeverMatches)
 
     const OctoNode* leaf = map.find_leaf({0.5, 0.5, 0.5});
     ASSERT_NE(leaf, nullptr);
-    ASSERT_FALSE(leaf->plane.is_plane); // premise
+    ASSERT_FALSE(leaf->face.plane.is_plane); // premise
 
     // Query exactly at the centroid: r = 0, d = 0, σ² > 0. Only the is_plane check can reject it.
-    EXPECT_FALSE(find_correspondence(map, query_at(leaf->plane.center), GateParams{}).has_value());
+    EXPECT_FALSE(find_correspondence(map, query_at(leaf->face.plane.center), GateParams{}).has_value());
 }
 
 // What it checks: the search only reads the map. Two identical calls give identical results, and the map keeps
@@ -478,4 +478,43 @@ TEST(CorrespondenceFallbackTest, UsesTheVoxelSizeOfTheMap)
     const std::optional<Correspondence> match = find_correspondence(map, query_at({0.495, 0.25, 0.25}), GateParams{});
     ASSERT_TRUE(match.has_value());
     EXPECT_NEAR(match->plane_center.x(), 0.505, kTol);
+}
+
+// A wall of 3 cm, thin enough for the distance gate to accept its wrong side (3 σ ≈ 3 cm or more). A point of the back
+// must never match the front: no match while the back is not mapped, and the back once it is.
+TEST(CorrespondenceTest, APointOnlyMatchesTheSideOfTheWallItsSensorSees)
+{
+    constexpr double      kFrontX = 0.45;
+    constexpr double      kBackX  = 0.42;
+    const Eigen::Vector3d front_sensor(4.0, 0.5, 0.5);
+    const Eigen::Vector3d back_sensor(-4.0, 0.5, 0.5);
+
+    std::mt19937 rng(kSeed);
+    const auto   wall_side = [&](double x, const Eigen::Vector3d& sensor) {
+        std::vector<MapPoint> points
+                = make_patch(rng, 200, {x, 0.0, 0.0}, Eigen::Vector3d::UnitY(), 1.0, Eigen::Vector3d::UnitZ(), 1.0);
+        for (MapPoint& point : points) point.sensor_position = sensor;
+        return points;
+    };
+    MapPoint front_query        = query_at({kFrontX, 0.5, 0.5});
+    front_query.sensor_position = front_sensor;
+    MapPoint back_query         = query_at({kBackX, 0.5, 0.5});
+    back_query.sensor_position  = back_sensor;
+
+    VoxelMap map{OctoTreeParams{}};
+    map.insert_batch(wall_side(kFrontX, front_sensor));
+    EXPECT_FALSE(find_correspondence(map, back_query, GateParams{}).has_value());
+    MapPoint same_place        = back_query; // premise: only the side rejects it, the gates do not
+    same_place.sensor_position = front_sensor;
+    EXPECT_TRUE(find_correspondence(map, same_place, GateParams{}).has_value());
+
+    map.insert_batch(wall_side(kBackX, back_sensor));
+    const std::optional<Correspondence> front = find_correspondence(map, front_query, GateParams{});
+    const std::optional<Correspondence> back  = find_correspondence(map, back_query, GateParams{});
+    ASSERT_TRUE(front.has_value());
+    ASSERT_TRUE(back.has_value());
+    EXPECT_NEAR(front->plane_center.x(), kFrontX, kTol);
+    EXPECT_NEAR(back->plane_center.x(), kBackX, kTol);
+    EXPECT_NEAR(front->plane_normal.x(), 1.0, kTol);
+    EXPECT_NEAR(back->plane_normal.x(), -1.0, kTol);
 }

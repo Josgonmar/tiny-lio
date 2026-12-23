@@ -99,7 +99,6 @@ protected:
         add_plane(Eigen::Vector3d(0.0, 0.0, kFloorZM), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
         add_plane(Eigen::Vector3d(kWallXM, 0.0, 0.0), Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitZ());
         add_plane(Eigen::Vector3d(0.0, kWallYM, 0.0), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitZ());
-        map_.insert_batch(map_points);
 
         x_true_.R = manif::SO3d(Eigen::Quaterniond(
                 Eigen::AngleAxisd(0.3, Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(0.1, Eigen::Vector3d::UnitX())));
@@ -107,6 +106,11 @@ protected:
         I_T_L_    = Eigen::Isometry3d::Identity();
         I_T_L_.linear()      = Eigen::AngleAxisd(0.2, Eigen::Vector3d(1.0, 1.0, 0.0).normalized()).toRotationMatrix();
         I_T_L_.translation() = Eigen::Vector3d(0.1, -0.05, 0.2);
+
+        // The map was seen from the same side as the scan: from the true pose of the LiDAR.
+        const Eigen::Vector3d sensor_position = x_true_.R.rotation() * I_T_L_.translation() + x_true_.p;
+        for (MapPoint& point : map_points) point.sensor_position = sensor_position;
+        map_.insert_batch(map_points);
 
         std::uniform_real_distribution<double> uniform(kScanMarginM, kPlaneSizeM - kScanMarginM);
         for (int i = 0; i < kScanPointsPerPlane; ++i) {

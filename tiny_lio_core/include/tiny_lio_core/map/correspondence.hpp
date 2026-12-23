@@ -31,8 +31,9 @@ struct Correspondence
 //   1. Find the root of the voxel that contains the point (VoxelMap::find_root). No voxel -> no match.
 //   2. Visit EVERY leaf under that root (not only the one containing the point: a plane fitted in the
 //      neighbouring octant can still be the right one near the boundary; the patch gate decides, not the cell).
-//   3. For each leaf with plane.is_plane: residual = point_plane_residual(leaf.plane, leaf.plane_covariance,
-//      point); discard it unless passes_gates(...); otherwise it is a candidate.
+//   3. For each face of the leaf with a plane: discard it if the sensor that saw the point (point.sensor_position) is
+//      behind it, nᵀ (s − c) < 0. residual = point_plane_residual(face.plane, face.plane_covariance, point); discard
+//      it unless passes_gates(...); otherwise it is a candidate.
 //   4. Keep the candidate with the highest score:
 //
 //        score = −½ ( ln σ² + r²/σ² )  =  ln of the likelihood (1/σ) exp(−½ r²/σ²) up to a constant

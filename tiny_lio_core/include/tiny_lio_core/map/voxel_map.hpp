@@ -35,7 +35,7 @@ public:
 
     // Leaf of the map that contains `point_world` [m] (voxel lookup + octree descent), or nullptr if
     // that region has no node: no point of the map ever fell in that voxel / octant. The leaf may or may
-    // not be a plane (check leaf->plane.is_plane). The pointer stays valid while the map lives, except
+    // not be a plane (check leaf->face.plane.is_plane). The pointer stays valid while the map lives, except
     // that a leaf that splits (a later insert_batch) becomes an internal node: do not keep it across batches.
     const OctoNode* find_leaf(const Eigen::Vector3d& point_world) const;
 

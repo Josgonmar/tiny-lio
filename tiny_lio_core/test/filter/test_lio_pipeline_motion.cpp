@@ -386,11 +386,11 @@ TEST_F(LioPipelineMotionTest, TheMapBuiltWhileMovingLiesOnThePlanesOfTheScene)
         }
         const tiny_lio_core::map::OctoNode* leaf = lio.map().find_leaf(p_W);
         ++probed;
-        if (leaf == nullptr || !leaf->plane.is_plane) {
+        if (leaf == nullptr || !leaf->face.plane.is_plane) {
             continue;
         }
         ++with_plane;
-        worst_m = std::max(worst_m, std::abs(tiny_lio_core::map::signed_distance_to_plane(leaf->plane, p_W)));
+        worst_m = std::max(worst_m, std::abs(tiny_lio_core::map::signed_distance_to_plane(leaf->face.plane, p_W)));
     }
     EXPECT_GE(with_plane, static_cast<int>(0.9 * probed));  // premise: the region is mapped
     EXPECT_LT(worst_m, kMaxDistanceToPlaneM);

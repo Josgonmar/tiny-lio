@@ -10,6 +10,7 @@
 using tiny_lio_core::map::fit_plane;
 using tiny_lio_core::map::kMinPointsForPlaneFit;
 using tiny_lio_core::map::MapPoint;
+using tiny_lio_core::map::orient_towards;
 using tiny_lio_core::map::Plane;
 using tiny_lio_core::map::PlaneFitParams;
 using tiny_lio_core::map::signed_distance_to_plane;
@@ -267,6 +268,29 @@ TEST(SignedDistanceTest, DistanceToAHorizontalPlane)
     EXPECT_LT(above_m * below_m, 0.0); // opposite sides
     EXPECT_NEAR(
             signed_distance_to_plane(*plane, Eigen::Vector3d(100.0, 50.0, 2.0)), 0.0, kTol); // anywhere on the plane
+}
+
+// The normal points to the side the sensor is on, whatever sign it had. Nothing else of the plane changes.
+TEST(OrientTowardsTest, TheNormalPointsToTheSideOfTheSensor)
+{
+    std::mt19937               rng(kSeed);
+    const std::optional<Plane> fitted
+            = fit(make_plane_points(Eigen::Vector3d(3.0, -2.0, 0.0), Eigen::Vector3d::UnitZ(), 50, 1.0, 0.0, rng), 1e-2);
+    ASSERT_TRUE(fitted.has_value());
+
+    for (const double initial_sign : {1.0, -1.0}) {
+        for (const double sensor_z : {2.0, -2.0}) {
+            Plane plane               = *fitted;
+            plane.eigenvectors.col(0) = initial_sign * fitted->eigenvectors.col(0);
+
+            orient_towards(plane, Eigen::Vector3d(10.0, 10.0, sensor_z));
+
+            EXPECT_NEAR(plane.eigenvectors.col(0).z(), sensor_z > 0.0 ? 1.0 : -1.0, kTol);
+            EXPECT_EQ(plane.eigenvectors.rightCols<2>(), fitted->eigenvectors.rightCols<2>());
+            EXPECT_EQ(plane.center, fitted->center);
+            EXPECT_EQ(plane.eigenvalues, fitted->eigenvalues);
+        }
+    }
 }
 
 // Points on a LINE (with a little noise in the two perpendicular directions) are not a plane, even

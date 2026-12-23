@@ -30,6 +30,9 @@ void accumulate_scan_matches(
     // W_R_L = R_k R_IL: rotation LiDAR -> world at this iterate. The same for every point, so computed once here.
     const Eigen::Matrix3d W_R_L = x_k.R.rotation() * I_T_L.linear();
 
+    // Origin of the LiDAR in the world at this iterate: tells which side of a wall the points were seen from.
+    const Eigen::Vector3d sensor_position = lidar_point_to_world(x_k, I_T_L, Eigen::Vector3d::Zero());
+
     // Adds the matches of the points [range.begin(), range.end()) to `partial`.
     const auto accumulate_range = [&](const tbb::blocked_range<std::size_t>& range, MeasurementAccumulator partial) {
         for (std::size_t i = range.begin(); i != range.end(); ++i) {
@@ -42,8 +45,9 @@ void accumulate_scan_matches(
             }
 
             map::MapPoint map_pt;
-            map_pt.position   = lidar_point_to_world(x_k, I_T_L, p_L);
-            map_pt.covariance = lidar::point_covariance(p_L, params.sigmas, W_R_L);
+            map_pt.position        = lidar_point_to_world(x_k, I_T_L, p_L);
+            map_pt.covariance      = lidar::point_covariance(p_L, params.sigmas, W_R_L);
+            map_pt.sensor_position = sensor_position;
 
             const std::optional<map::Correspondence> match = map::find_correspondence(map, map_pt, params.gates);
             if (!match) {

@@ -87,7 +87,6 @@ protected:
         add_plane(Eigen::Vector3d(0.0, 0.0, kFloorZM), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY()); // floor
         add_plane(Eigen::Vector3d(kWallXM, 0.0, 0.0), Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitZ()); // wall x
         add_plane(Eigen::Vector3d(0.0, kWallYM, 0.0), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitZ()); // wall y
-        map_.insert_batch(map_points);
 
         // True pose of the IMU and extrinsics (both with a non-trivial rotation, so a wrong frame cannot go unnoticed).
         x_true_.R = manif::SO3d(Eigen::Quaterniond(
@@ -96,6 +95,11 @@ protected:
         I_T_L_    = Eigen::Isometry3d::Identity();
         I_T_L_.linear()      = Eigen::AngleAxisd(0.2, Eigen::Vector3d(1.0, 1.0, 0.0).normalized()).toRotationMatrix();
         I_T_L_.translation() = Eigen::Vector3d(0.1, -0.05, 0.2);
+
+        // The map was seen from the same side as the scan: from the true pose of the LiDAR.
+        const Eigen::Vector3d sensor_position = x_true_.R.rotation() * I_T_L_.translation() + x_true_.p;
+        for (MapPoint& point : map_points) point.sensor_position = sensor_position;
+        map_.insert_batch(map_points);
 
         // Scan: random points on the three planes, seen from the true pose.
         std::uniform_real_distribution<double> uniform(kScanMarginM, kPlaneSizeM - kScanMarginM);
@@ -209,6 +213,7 @@ TEST_F(ScanLinearizationTest, EachPointContributesWhatItsPiecesGive)
         MapPoint              query;
         query.position   = p_W;
         query.covariance = tiny_lio_core::lidar::point_covariance(p_L, params_.sigmas, W_R_L);
+        query.sensor_position = x_k.R.rotation() * I_T_L_.translation() + x_k.p;
         const auto match = tiny_lio_core::map::find_correspondence(map_, query, params_.gates);
         ASSERT_TRUE(match.has_value());
 

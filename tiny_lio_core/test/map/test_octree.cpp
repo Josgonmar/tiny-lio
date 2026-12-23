@@ -104,7 +104,8 @@ std::size_t count_points(const OctoNode& root)
     std::vector<const OctoNode*> leaves;
     collect_leaves(root, leaves);
     std::size_t total = 0;
-    for (const OctoNode* leaf : leaves) total += leaf->points.size();
+    for (const OctoNode* leaf : leaves)
+        total += leaf->face.points.size() + (leaf->back_face ? leaf->back_face->points.size() : 0);
     return total;
 }
 
@@ -128,23 +129,23 @@ void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
     const double half_side_m = 0.5 * layer_side_m(params.voxel_size_m, node.layer);
 
     if (node.is_leaf()) {
-        EXPECT_LE(node.points.size(), params.max_points_per_node);
-        for (const MapPoint& point : node.points) {
+        EXPECT_LE(node.face.points.size(), params.max_points_per_node);
+        for (const MapPoint& point : node.face.points) {
             EXPECT_LE((point.position - node.center_W).cwiseAbs().maxCoeff(), half_side_m + kTol);
         }
-        if (node.plane.is_plane) {
-            EXPECT_TRUE(is_symmetric_psd(node.plane_covariance));
+        if (node.face.plane.is_plane) {
+            EXPECT_TRUE(is_symmetric_psd(node.face.plane_covariance));
         }
-        if (node.points.size() >= kMinPointsForPlaneFit && !node.plane.is_plane) {
+        if (node.face.points.size() >= kMinPointsForPlaneFit && !node.face.plane.is_plane) {
             EXPECT_EQ(node.layer, params.max_layer);
         }
         EXPECT_FALSE(node.needs_refit);
         return;
     }
 
-    EXPECT_TRUE(node.points.empty());
-    EXPECT_EQ(node.points.capacity(), 0u); // the buffer was really released
-    EXPECT_FALSE(node.plane.is_plane);
+    EXPECT_TRUE(node.face.points.empty());
+    EXPECT_EQ(node.face.points.capacity(), 0u); // the buffer was really released
+    EXPECT_FALSE(node.face.plane.is_plane);
     for (int i = 0; i < kNumChildren; ++i) {
         const auto& child = node.children[static_cast<std::size_t>(i)];
         if (!child)
@@ -238,21 +239,21 @@ TEST(OctoTreeTest, OnePlanarSurfaceStaysOneLeaf)
     insert_patch(root, params, rng, 300, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
     EXPECT_TRUE(root.is_leaf());
     EXPECT_TRUE(root.needs_refit);
-    EXPECT_FALSE(root.plane.is_plane); // inserted, not fitted yet
+    EXPECT_FALSE(root.face.plane.is_plane); // inserted, not fitted yet
 
     refit(root, params);
 
     ASSERT_TRUE(root.is_leaf());
     EXPECT_FALSE(root.needs_refit);
-    EXPECT_EQ(root.points.size(), 300u);
-    ASSERT_TRUE(root.plane.is_plane);
-    EXPECT_NEAR(std::abs(root.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
-    EXPECT_NEAR(root.plane.center.z(), 0.3, kTol);
+    EXPECT_EQ(root.face.points.size(), 300u);
+    ASSERT_TRUE(root.face.plane.is_plane);
+    EXPECT_NEAR(std::abs(root.face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    EXPECT_NEAR(root.face.plane.center.z(), 0.3, kTol);
 
-    const Matrix6d expected = plane_covariance(root.plane, root.points);
-    EXPECT_LT((root.plane_covariance - expected).cwiseAbs().maxCoeff(), kTol);
-    EXPECT_TRUE(is_symmetric_psd(root.plane_covariance));
-    EXPECT_GT(root.plane_covariance.cwiseAbs().maxCoeff(), 0.0); // not left at zero
+    const Matrix6d expected = plane_covariance(root.face.plane, root.face.points);
+    EXPECT_LT((root.face.plane_covariance - expected).cwiseAbs().maxCoeff(), kTol);
+    EXPECT_TRUE(is_symmetric_psd(root.face.plane_covariance));
+    EXPECT_GT(root.face.plane_covariance.cwiseAbs().maxCoeff(), 0.0); // not left at zero
 }
 
 // With fewer than kMinPointsForPlaneFit points nothing can be said: the leaf waits (no split, no plane).
@@ -268,12 +269,12 @@ TEST(OctoTreeTest, TooFewPointsWaitForTheNextBatch)
             Eigen::Vector3d::UnitY());
     refit(root, params);
     EXPECT_TRUE(root.is_leaf());
-    EXPECT_FALSE(root.plane.is_plane);
+    EXPECT_FALSE(root.face.plane.is_plane);
 
     insert_patch(root, params, rng, 100, {0.0, 0.0, 0.3}, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
     refit(root, params);
     EXPECT_TRUE(root.is_leaf());
-    EXPECT_TRUE(root.plane.is_plane);
+    EXPECT_TRUE(root.face.plane.is_plane);
 }
 
 // Two surfaces (ground and wall) in the voxel: the root cannot be a plane, so it splits, and the
@@ -296,13 +297,13 @@ TEST(OctoTreeTest, TwoSurfacesSplitTheRoot)
 
     const OctoNode* ground = find_leaf(root, kGroundPoint);
     ASSERT_NE(ground, nullptr);
-    ASSERT_TRUE(ground->plane.is_plane);
-    EXPECT_NEAR(std::abs(ground->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    ASSERT_TRUE(ground->face.plane.is_plane);
+    EXPECT_NEAR(std::abs(ground->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
 
     const OctoNode* wall = find_leaf(root, kWallPoint);
     ASSERT_NE(wall, nullptr);
-    ASSERT_TRUE(wall->plane.is_plane);
-    EXPECT_NEAR(std::abs(wall->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitX())), 1.0, kTol);
+    ASSERT_TRUE(wall->face.plane.is_plane);
+    EXPECT_NEAR(std::abs(wall->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitX())), 1.0, kTol);
 }
 
 // The failure that motivated "split on refit": the ground arrives first and the root is a plane. A later
@@ -318,7 +319,7 @@ TEST(OctoTreeTest, APlanarLeafSplitsWhenAnotherSurfaceArrivesLater)
     insert_ground(root, params, rng);
     refit(root, params);
     ASSERT_TRUE(root.is_leaf());
-    ASSERT_TRUE(root.plane.is_plane);
+    ASSERT_TRUE(root.face.plane.is_plane);
 
     insert_wall(root, params, rng);
     refit(root, params);
@@ -330,9 +331,9 @@ TEST(OctoTreeTest, APlanarLeafSplitsWhenAnotherSurfaceArrivesLater)
     // the ground points of the first scan are still there, in a leaf that fits a horizontal plane
     const OctoNode* ground = find_leaf(root, kGroundPoint);
     ASSERT_NE(ground, nullptr);
-    ASSERT_TRUE(ground->plane.is_plane);
-    EXPECT_NEAR(std::abs(ground->plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
-    EXPECT_NEAR(ground->plane.center.z(), 0.2, kTol);
+    ASSERT_TRUE(ground->face.plane.is_plane);
+    EXPECT_NEAR(std::abs(ground->face.plane.eigenvectors.col(0).dot(Eigen::Vector3d::UnitZ())), 1.0, kTol);
+    EXPECT_NEAR(ground->face.plane.center.z(), 0.2, kTol);
 }
 
 // max_points_per_node bounds a leaf: the extra points are dropped, and the ones kept are the first ones.
@@ -344,9 +345,9 @@ TEST(OctoTreeTest, AFullLeafDropsTheExtraPoints)
 
     for (int i = 0; i < 100; ++i) insert(root, make_point({0.1 + 0.001 * i, 0.2, 0.3}), params);
 
-    ASSERT_EQ(root.points.size(), 50u);
-    EXPECT_NEAR(root.points.front().position.x(), 0.1, kTol);
-    EXPECT_NEAR(root.points.back().position.x(), 0.1 + 0.001 * 49, kTol);
+    ASSERT_EQ(root.face.points.size(), 50u);
+    EXPECT_NEAR(root.face.points.front().position.x(), 0.1, kTol);
+    EXPECT_NEAR(root.face.points.back().position.x(), 0.1 + 0.001 * 49, kTol);
 }
 
 // max_layer limits the depth. With 0 the root can never split: two surfaces leave it as a leaf that is
@@ -363,8 +364,8 @@ TEST(OctoTreeTest, MaxLayerLimitsTheSplit)
         refit(root, params);
 
         EXPECT_TRUE(root.is_leaf());
-        EXPECT_FALSE(root.plane.is_plane);
-        EXPECT_EQ(root.points.size(), 2u * kPointsPerSurface);
+        EXPECT_FALSE(root.face.plane.is_plane);
+        EXPECT_EQ(root.face.points.size(), 2u * kPointsPerSurface);
         expect_tree_invariants(root, params);
     }
     {
@@ -408,7 +409,7 @@ TEST(OctoTreeTest, OnlyLeavesThatReceivedPointsAreMarkedForRefit)
 
     refit(root, params);
     EXPECT_FALSE(find_leaf(root, kGroundPoint)->needs_refit);
-    EXPECT_TRUE(find_leaf(root, kGroundPoint)->plane.is_plane);
+    EXPECT_TRUE(find_leaf(root, kGroundPoint)->face.plane.is_plane);
 }
 
 // A solid blob (random points filling the voxel) has no planar structure at the coarse layers: the tree
@@ -437,4 +438,214 @@ TEST(OctoTreeTest, VoxelCenterIsInsideItsVoxel)
     const Eigen::Vector3d center = voxel_center_world(VoxelIndex{-3, 0, 5}, 0.5);
     EXPECT_LT((center - Eigen::Vector3d(-1.25, 0.25, 2.75)).norm(), kTol);
     EXPECT_EQ(tiny_lio_core::map::world_to_voxel_index(center, 0.5), (VoxelIndex{-3, 0, 5}));
+}
+
+// The same wall seen from each side: the normal follows the sensor, and the stored covariance is the one of THAT sign
+// (Σ_nc flips, the other blocks do not). Unequal covariances, otherwise Σ_nc would be ~0 and prove nothing.
+TEST(OctoTreeTest, TheNormalAndItsCovarianceFollowTheSideOfTheSensor)
+{
+    const OctoTreeParams                   params;
+    std::mt19937                           rng(kSeed);
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+
+    std::vector<MapPoint> points;
+    for (int i = 0; i < 50; ++i) {
+        MapPoint point = make_point(Eigen::Vector3d(0.5, uniform(rng), uniform(rng)));
+        point.covariance *= 1.0 + 10.0 * point.position.y();
+        points.push_back(point);
+    }
+
+    OctoNode from_plus_x  = make_root(params);
+    OctoNode from_minus_x = make_root(params);
+    for (MapPoint point : points) {
+        point.sensor_position = Eigen::Vector3d(4.0, 0.0, 0.0);
+        insert(from_plus_x, point, params);
+        point.sensor_position = Eigen::Vector3d(-4.0, 0.0, 0.0);
+        insert(from_minus_x, point, params);
+    }
+    refit(from_plus_x, params);
+    refit(from_minus_x, params);
+
+    ASSERT_TRUE(from_plus_x.face.plane.is_plane);
+    ASSERT_TRUE(from_minus_x.face.plane.is_plane);
+    EXPECT_NEAR(from_plus_x.face.plane.eigenvectors.col(0).x(), 1.0, kTol);
+    EXPECT_NEAR(from_minus_x.face.plane.eigenvectors.col(0).x(), -1.0, kTol);
+
+    const Matrix6d&       plus     = from_plus_x.face.plane_covariance;
+    const Matrix6d&       minus    = from_minus_x.face.plane_covariance;
+    const Eigen::Matrix3d plus_nc  = plus.topRightCorner<3, 3>();
+    const Eigen::Matrix3d minus_nc = minus.topRightCorner<3, 3>();
+    ASSERT_GT(plus_nc.norm(), 1e-3 * std::sqrt(plus.topLeftCorner<3, 3>().norm() * plus.bottomRightCorner<3, 3>().norm()));
+    EXPECT_LT((plus_nc + minus_nc).norm(), kTol * plus_nc.norm());
+    EXPECT_LT((plus.topLeftCorner<3, 3>() - minus.topLeftCorner<3, 3>()).norm(), kTol * plus.norm());
+    EXPECT_LT((plus.bottomRightCorner<3, 3>() - minus.bottomRightCorner<3, 3>()).norm(), kTol * plus.norm());
+}
+
+namespace {
+
+// A wall of 5 cm seen from both sides: one side is x = 0.45 (seen from +x), the other x = 0.40 (seen from −x).
+constexpr double kFrontX = 0.45;
+constexpr double kBackX  = 0.40;
+
+// `count` points of the side at x = `wall_x`, seen from 4 m away on the +x (`from_plus_x`) or −x side.
+void insert_wall_side(
+        OctoNode& root, const OctoTreeParams& params, std::mt19937& rng, int count, double wall_x, bool from_plus_x)
+{
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    for (int i = 0; i < count; ++i) {
+        MapPoint point        = make_point({wall_x, uniform(rng), uniform(rng)});
+        point.sensor_position = Eigen::Vector3d(from_plus_x ? 4.0 : -4.0, 0.5, 0.5);
+        insert(root, point, params);
+    }
+}
+
+void expect_face(const OctoNode& leaf, bool front, double expected_x, double expected_normal_x, std::size_t count)
+{
+    ASSERT_TRUE(front || leaf.back_face);
+    const auto& face = front ? leaf.face : *leaf.back_face;
+    EXPECT_EQ(face.points.size(), count);
+    ASSERT_TRUE(face.plane.is_plane);
+    EXPECT_NEAR(face.plane.center.x(), expected_x, kTol);
+    EXPECT_NEAR(face.plane.eigenvectors.col(0).x(), expected_normal_x, kTol);
+    EXPECT_LT((face.plane_covariance - plane_covariance(face.plane, face.points)).cwiseAbs().maxCoeff(), kTol);
+}
+
+} // namespace
+
+// The two sides of a thin wall are two planes, each on its real surface: not one in the middle. Both when they arrive in
+// the same batch (the leaf is separated at its first fit) and one after the other (the known plane chooses the face).
+TEST(OctoTreeTest, TheTwoSidesOfAThinWallAreTwoPlanes)
+{
+    const OctoTreeParams params;
+    for (const bool same_batch : {true, false}) {
+        std::mt19937 rng(kSeed);
+        OctoNode     root = make_root(params);
+        insert_wall_side(root, params, rng, 60, kFrontX, true);
+        if (!same_batch)
+            refit(root, params);
+        insert_wall_side(root, params, rng, 40, kBackX, false);
+        refit(root, params);
+
+        ASSERT_TRUE(root.is_leaf());
+        expect_face(root, true, kFrontX, 1.0, 60);
+        expect_face(root, false, kBackX, -1.0, 40);
+    }
+}
+
+// A surface seen from one side only never gets a second face, wherever on that side the sensor is.
+TEST(OctoTreeTest, ASurfaceSeenFromOneSideHasOneFace)
+{
+    const OctoTreeParams                   params;
+    std::mt19937                           rng(kSeed);
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    OctoNode                               root = make_root(params);
+    for (const double sensor_x : {-20.0, 0.0, 20.0}) {
+        for (int i = 0; i < 30; ++i) {
+            MapPoint point        = make_point({uniform(rng), uniform(rng), 0.3});
+            point.sensor_position = Eigen::Vector3d(sensor_x, 0.0, 1.5);
+            insert(root, point, params);
+        }
+        refit(root, params);
+    }
+    EXPECT_EQ(root.back_face, nullptr);
+    EXPECT_EQ(root.face.points.size(), 90u);
+}
+
+// After separating, `face` is left with 3 points (no plane) and back_face has one. The next points must still find their
+// face, with the normal of back_face reversed.
+TEST(OctoTreeTest, TheFaceWithoutAPlaneStillGetsItsPoints)
+{
+    const OctoTreeParams params;
+    std::mt19937         rng(kSeed);
+    OctoNode             root = make_root(params);
+    insert_wall_side(root, params, rng, 3, kFrontX, true); // the first point of the leaf decides which side is `face`
+    insert_wall_side(root, params, rng, 12, kBackX, false);
+    refit(root, params);
+
+    ASSERT_TRUE(root.is_leaf());
+    EXPECT_EQ(root.face.points.size(), 3u);
+    EXPECT_FALSE(root.face.plane.is_plane);
+    expect_face(root, false, kBackX, -1.0, 12);
+
+    insert_wall_side(root, params, rng, 20, kFrontX, true);
+    insert_wall_side(root, params, rng, 20, kBackX, false);
+    refit(root, params);
+    expect_face(root, true, kFrontX, 1.0, 23);
+    expect_face(root, false, kBackX, -1.0, 32);
+}
+
+// 3 + 3 points: enough for a mixed plane, not for a plane on either side. The mixed plane must not be used, no point may
+// be lost, and the sides are separated when more points arrive.
+TEST(OctoTreeTest, TooFewPointsOnBothSidesWaitWithoutAPlane)
+{
+    const OctoTreeParams params;
+    std::mt19937         rng(kSeed);
+    OctoNode             root = make_root(params);
+    // The same wide triangle on each side: random points could be too close to a line, and the leaf would split.
+    for (const bool from_plus_x : {true, false}) {
+        for (const Eigen::Vector2d& yz : {Eigen::Vector2d(0.1, 0.1), Eigen::Vector2d(0.9, 0.1), Eigen::Vector2d(0.5, 0.9)}) {
+            MapPoint point        = make_point({from_plus_x ? kFrontX : kBackX, yz.x(), yz.y()});
+            point.sensor_position = Eigen::Vector3d(from_plus_x ? 4.0 : -4.0, 0.5, 0.5);
+            insert(root, point, params);
+        }
+    }
+    refit(root, params);
+
+    ASSERT_TRUE(root.is_leaf());
+    EXPECT_FALSE(root.face.plane.is_plane);
+    EXPECT_EQ(root.back_face, nullptr);
+    EXPECT_EQ(root.face.points.size(), 6u);
+
+    insert_wall_side(root, params, rng, 20, kFrontX, true);
+    insert_wall_side(root, params, rng, 20, kBackX, false);
+    refit(root, params);
+    expect_face(root, true, kFrontX, 1.0, 23);
+    expect_face(root, false, kBackX, -1.0, 23);
+}
+
+// The limit of points is per face: a full front must not keep the back out.
+TEST(OctoTreeTest, AFullFaceDoesNotBlockTheOther)
+{
+    OctoTreeParams params;
+    params.max_points_per_node = 50;
+    std::mt19937 rng(kSeed);
+    OctoNode     root = make_root(params);
+    insert_wall_side(root, params, rng, 80, kFrontX, true);
+    refit(root, params);
+    insert_wall_side(root, params, rng, 30, kBackX, false);
+    refit(root, params);
+
+    expect_face(root, true, kFrontX, 1.0, 50);
+    expect_face(root, false, kBackX, -1.0, 30);
+}
+
+// When the front stops being a plane (the ground arrives), the leaf splits and the points of BOTH faces go down.
+TEST(OctoTreeTest, ASplitKeepsThePointsOfBothFaces)
+{
+    const OctoTreeParams params;
+    std::mt19937         rng(kSeed);
+    OctoNode             root = make_root(params);
+    insert_wall_side(root, params, rng, 200, kFrontX, true);
+    insert_wall_side(root, params, rng, 200, kBackX, false);
+    refit(root, params);
+    ASSERT_TRUE(root.back_face);
+
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    for (int i = 0; i < 200; ++i) {
+        MapPoint point        = make_point({kFrontX + (1.0 - kFrontX) * uniform(rng), uniform(rng), 0.1});
+        point.sensor_position = Eigen::Vector3d(4.0, 0.5, 0.5);
+        insert(root, point, params);
+    }
+    refit(root, params);
+
+    ASSERT_FALSE(root.is_leaf());
+    EXPECT_EQ(root.back_face, nullptr);
+    EXPECT_EQ(count_points(root), 600u);
+
+    // Far from the ground, each side is again a plane on its real surface.
+    const OctoNode* wall = find_leaf(root, {kFrontX, 0.8, 0.8});
+    ASSERT_NE(wall, nullptr);
+    ASSERT_TRUE(wall->back_face);
+    EXPECT_NEAR(wall->face.plane.center.x(), kFrontX, kTol);
+    EXPECT_NEAR(wall->back_face->plane.center.x(), kBackX, kTol);
 }

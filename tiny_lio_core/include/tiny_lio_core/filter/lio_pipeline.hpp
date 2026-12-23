@@ -77,7 +77,8 @@ struct ScanResult
     int         iterations = 0; // Gauss-Newton steps taken
     int         matches    = 0; // point-plane matches of the last linearization
     bool        converged  = false;
-    bool        update_ok  = false; // false: the update failed numerically and the state is the propagated prior
+    bool        update_ok  = false; // false: the update failed numerically. The state is the last good iterate (the
+                                    // propagated prior if the first step failed), with the prior covariance
     bool        deskew_ok  = false; // false: the scan could not be deskewed (buffer with < 2 poses) and was used as is
     std::size_t clamped_points = 0; // points whose time was outside the pose buffer (see DeskewResult)
 

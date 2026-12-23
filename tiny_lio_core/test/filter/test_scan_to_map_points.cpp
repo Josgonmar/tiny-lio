@@ -380,3 +380,16 @@ TEST_F(ScanToMapPointsTest, AnEmptyScanGivesAnEmptyOutput)
 
     EXPECT_TRUE(out.empty());
 }
+
+// Every point carries the origin of the LiDAR in the world: R p_IL + p.
+TEST_F(ScanToMapPointsTest, EveryPointCarriesTheLidarPosition)
+{
+    std::vector<MapPoint> out;
+    scan_to_map_points(x_, P_pose_, I_T_L_, scan_, params_, out);
+
+    const Eigen::Vector3d expected = x_.R.rotation() * I_T_L_.translation() + x_.p;
+    ASSERT_FALSE(out.empty());
+    for (const MapPoint& point : out) {
+        EXPECT_LT((point.sensor_position - expected).norm(), kExactTol * (1.0 + expected.norm()));
+    }
+}

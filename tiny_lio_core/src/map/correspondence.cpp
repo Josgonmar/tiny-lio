@@ -20,6 +20,45 @@ double score_of(const PointPlaneResidual& residual) noexcept
     return -0.5 * (std::log(residual.variance_m2) + normalized_squared_residual);
 }
 
+// Updates `best` with the plane of `face` if it is a better match for `point`. `layer`: the one of its leaf.
+void consider_face(
+        const Face&                    face,
+        int                            layer,
+        const MapPoint&                point,
+        const GateParams&              params,
+        std::optional<Correspondence>& best) noexcept
+{
+    if (!face.plane.is_plane)
+        return;
+
+    // The sensor is behind this face, so its beam cannot have hit it: it hit the other side of the wall. No match is
+    // better than one that is wrong by the thickness of the wall.
+    if (signed_distance_to_plane(face.plane, point.sensor_position) < 0.0)
+        return;
+
+    // The cheap gate first: most leaves of the voxel are too far away along their own plane, and this rejects them
+    // without computing the variance of the residual.
+    if (!passes_patch_gate(face.plane, point, signed_distance_to_plane(face.plane, point.position), params))
+        return;
+
+    const PointPlaneResidual residual = point_plane_residual(face.plane, face.plane_covariance, point);
+    if (!passes_distance_gate(residual, params))
+        return;
+
+    const double score = score_of(residual);
+    if (best && score <= best->score)
+        return;
+
+    // Only a winner is built: rejected candidates cost nothing.
+    Correspondence match;
+    match.plane_normal = face.plane.eigenvectors.col(0);
+    match.plane_center = face.plane.center;
+    match.residual     = residual;
+    match.layer        = layer;
+    match.score        = score;
+    best               = match;
+}
+
 // Updates `best` with the best candidate in the subtree of `node` (see the contract in correspondence.hpp).
 void search_node(
         const OctoNode&                node,
@@ -35,30 +74,9 @@ void search_node(
         return;
     }
 
-    if (!node.plane.is_plane)
-        return;
-
-    // The cheap gate first: most leaves of the voxel are too far away along their own plane, and this rejects them
-    // without computing the variance of the residual.
-    if (!passes_patch_gate(node.plane, point, signed_distance_to_plane(node.plane, point.position), params))
-        return;
-
-    const PointPlaneResidual residual = point_plane_residual(node.plane, node.plane_covariance, point);
-    if (!passes_distance_gate(residual, params))
-        return;
-
-    const double score = score_of(residual);
-    if (best && score <= best->score)
-        return;
-
-    // Only a winner is built: rejected candidates cost nothing.
-    Correspondence match;
-    match.plane_normal = node.plane.eigenvectors.col(0);
-    match.plane_center = node.plane.center;
-    match.residual     = residual;
-    match.layer        = node.layer;
-    match.score        = score;
-    best               = match;
+    consider_face(node.face, node.layer, point, params, best);
+    if (node.back_face)
+        consider_face(*node.back_face, node.layer, point, params, best);
 }
 
 } // namespace

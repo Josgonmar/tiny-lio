@@ -23,6 +23,11 @@ namespace tiny_lio_core::map {
 // A leaf becomes internal when its fit says "not a plane" and it can still go deeper (layer < max_layer):
 // its points are redistributed to the children. This also covers a plane that stops being one because
 // later points of another surface fell in the same node (e.g. the ground, then a wall at a corner).
+//
+// The two sides of a thin wall can fall in the same leaf. Fitted together they give one plane in the middle of the wall,
+// where there is no surface. A beam only hits the side that faces the sensor, so the points are told apart by the
+// sensor position s they were seen from: the sign of nᵀ (s − c), with n and c of the plane of the leaf. Each side is a
+// Face with its own points and plane.
 
 constexpr int    kNumChildren           = 8;        // octants of a cube
 constexpr double kUniformVarianceFactor = 1.0 / 12; // variance of a uniform distribution of width L is L²/12
@@ -40,9 +45,19 @@ struct OctoTreeParams
     double max_normal_variance_m2 = 1e-2; // max variance along the normal [m²], any layer (sensor noise). PV-LIO: 0.01
     double in_plane_fraction      = 0.1;  // min in-plane variance as a fraction of the full patch value L²/12 [-]
 
-    // A leaf stops accepting points when it has this many (extra points are dropped). It bounds the memory
+    // A face of a leaf stops accepting points when it has this many (extra points are dropped). It bounds the memory
     // and the cost of a split (O(N)); a refit does not depend on it. PV-LIO: 1000.
     std::size_t max_points_per_node = 1000;
+};
+
+// One surface seen inside a leaf: its points and the plane fitted to them. The normal of the plane points to the side it
+// was seen from.
+struct Face
+{
+    std::vector<MapPoint>       points;  // kept for a future split: the children need them
+    PlaneMoments                moments; // running sums over `points` about the node's center_W: updated with every point
+    Plane                       plane;                                                  // valid only if plane.is_plane
+    Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
 };
 
 struct OctoNode
@@ -53,11 +68,12 @@ struct OctoNode
     int             layer;    // 0 = root voxel
 
     // --- leaf data (empty / default in internal nodes) ---
-    std::vector<MapPoint>       points;  // kept for a future split: the children need them
-    PlaneMoments                moments; // running sums over `points` about center_W: updated with every point added
-    Plane                       plane;                                                  // valid only if plane.is_plane
-    Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
-    bool                        needs_refit      = false; // points were added since the last refit()
+    // While no plane is known, all the points are in `face`. The other side of the surface, back_face, exists only once
+    // points seen from there arrived. After refit(), if back_face exists at least one of the two has a plane, so there
+    // is always a normal to choose the face of the next point.
+    Face                  face;
+    std::unique_ptr<Face> back_face;
+    bool                  needs_refit = false; // points were added since the last refit()
 
     // --- internal data (all null in leaves). Created on demand: an octant without points has no node ---
     std::array<std::unique_ptr<OctoNode>, kNumChildren> children;
@@ -98,13 +114,17 @@ Eigen::Vector3d child_center(
 
 // Adds `point` (world frame, MUST be inside the cube of `root`) to the leaf that contains it, creating the
 // nodes on the way. It does NOT fit anything: call refit() after inserting a batch (e.g. one scan), so each
-// node is fitted once per batch and not once per point. If the leaf is full
-// (params.max_points_per_node) the point is dropped.
+// node is fitted once per batch and not once per point. If the leaf has a plane, the point goes to the face that its
+// sensor position can see. If that face is full (params.max_points_per_node) the point is dropped.
 void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params);
 
 // Refits every leaf below `root` that received points since its last refit. A leaf with fewer than
-// kMinPointsForPlaneFit points just waits. A leaf whose fit is a plane gets its plane_covariance computed.
-// A leaf whose fit is NOT a plane is split (if layer < max_layer) and its children are refitted in turn.
+// kMinPointsForPlaneFit points just waits. A leaf whose fit is a plane gets its normal oriented towards the sensor
+// position of its first point, and its plane_covariance computed.
+// The first time a leaf gets a plane, the points seen from the other side are moved to back_face and both faces are
+// fitted again. That is O(N), but only then: later points go straight to their face.
+// A leaf with a face whose fit is NOT a plane is split (if layer < max_layer): the points of both faces go to the
+// children, which are refitted in turn.
 void refit(OctoNode& root, const OctoTreeParams& params);
 
 // Leaf of `root` whose cube contains `point`, or nullptr if that octant has no node (no point ever fell

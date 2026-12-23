@@ -22,6 +22,8 @@ namespace tiny_lio_core::filter {
 //   G = ∂p_W/∂(δθ, δp) = [ −R [u]× | I₃ ]       (3×6) first order, right perturbation R ⊞ δθ = R Exp(δθ)
 //                                                (the same G whose projection on n gives point_plane_jacobian)
 //
+// It also carries the origin of the LiDAR in the world, R p_IL + p, the same for every point of the scan.
+//
 // Σ_W is symmetric PSD: both terms are (A P Aᵀ with P PSD is PSD).
 //
 // Why the pose term is here and NOT in the match variance of the filter (step 5a): inside the update the pose

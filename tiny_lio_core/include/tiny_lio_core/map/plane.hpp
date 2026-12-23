@@ -35,7 +35,8 @@ struct Plane
     //   col(0): the plane NORMAL n (unit): direction of least variance. The normal is not stored
     //           separately, so it can never disagree with the decomposition.
     //   col(1), col(2): the two in-plane directions (unit, ⟂ n and ⟂ each other).
-    // The SIGN of each column is arbitrary (n and −n are the same plane): compare normals with |n·n'|.
+    // The SIGN of each column is arbitrary (n and −n are the same plane): compare normals with |n·n'|. The normals
+    // of the map are oriented towards the sensor by orient_towards.
     // The identity is only a valid placeholder for a default-constructed Plane (unit, orthonormal
     // columns); fit_plane always overwrites it.
     Eigen::Matrix3d eigenvectors = Eigen::Matrix3d::Identity();
@@ -73,6 +74,16 @@ struct PlaneFitParams
 // eigen decomposition failed. Returns a Plane with is_plane = false when the points were fitted
 // but are not a plane (the decomposition is still valid, e.g. to decide to split a voxel).
 std::optional<Plane> fit_plane(const std::vector<MapPoint>& points, const PlaneFitParams& params);
+
+// Chooses the sign of the normal so that it points to the side `sensor_position` (same frame as the plane) is on:
+//
+//   nᵀ (s − c) ≥ 0
+//
+// Only n = eigenvectors.col(0) can change (n -> −n); it is the same plane. Without this the sign is whatever the eigen
+// solver returned, and it can change from one fit to the next. A sensor exactly on the plane changes nothing.
+//
+// Call it BEFORE plane_covariance: Σ_nc follows the sign of n, so flipping afterwards would leave it wrong.
+void orient_towards(Plane& plane, const Eigen::Vector3d& sensor_position);
 
 // Signed distance from `point` to the plane [m]: nᵀ (p − c), with n = eigenvectors.col(0).
 // Positive on the side n points to (the sign of n is arbitrary: use std::abs if only the size matters).
@@ -114,8 +125,12 @@ inline double signed_distance_to_plane(const Plane& plane, const Eigen::Vector3d
 //
 // Symmetric and positive semi-definite. Σ_nn has rank 2, not 3 (n cannot change its length: δn ⟂ n),
 // so it is singular by construction. The sign of Σ_nc follows the sign of n = eigenvectors.col(0): if you
-// flip n you must flip Σ_nc too. Not included: the uncertainty of the pose that placed the points in the
-// world (it correlates all the points and belongs to the IEKF update).
+// flip n you must flip Σ_nc too.
+//
+// The uncertainty of the pose that placed the points in the world is included, through each Σ_p,i (see
+// scan_to_map_points). Not included: its CORRELATION. All the points of one scan share the same pose error,
+// but here they count as independent, so its contribution to Σ_cc shrinks as 1/N. A shared error does not
+// average out in reality: the result is optimistic.
 Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const std::vector<MapPoint>& points);
 
 } // namespace tiny_lio_core::map

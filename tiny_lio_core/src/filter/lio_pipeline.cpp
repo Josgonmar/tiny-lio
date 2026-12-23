@@ -202,7 +202,8 @@ ScanResult LioPipeline::update_with(const lidar::PointCloud& scan, double t_end_
         return iekf_update(prior.state, prior.covariance, params_.I_T_L, downsampled_, map_, params_.iekf);
     });
 
-    // 5. Commit. From here on the filter is at t_end. (If the update failed numerically, `update` holds the prior.)
+    // 5. Commit. From here on the filter is at t_end. (If the update failed numerically, `update` holds the last good
+    //    iterate, which is the prior if the first step failed, and the prior covariance.)
     state_          = update.state;
     covariance_     = update.covariance;
     state_time_sec_ = t_end_sec;

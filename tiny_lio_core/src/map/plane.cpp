@@ -46,6 +46,12 @@ std::optional<Plane> fit_plane(const std::vector<MapPoint>& points, const PlaneF
     return plane;
 }
 
+void orient_towards(Plane& plane, const Eigen::Vector3d& sensor_position)
+{
+    if (signed_distance_to_plane(plane, sensor_position) < 0.0)
+        plane.eigenvectors.col(0) = -plane.eigenvectors.col(0);
+}
+
 Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const std::vector<MapPoint>& points)
 {
     assert(points.size() >= kMinPointsForPlaneFit && "plane_covariance: the plane needs a valid fit");

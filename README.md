@@ -100,9 +100,9 @@ Both odometries describe the IMU:
 
 | Dataset | Sequence | Sensors | Duration / path | ATE RMSE | ATE max | Time per scan (p50 / p95) | Config |
 |---|---|---|---|---|---|---|---|
-| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.063 m | 0.148 m | 5.3 / 28.9 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
-| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.011 m | 7.9 / 28.0 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
-| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.025 m | 7.0 / 20.0 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
+| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.006 m | 0.013 m | 5.2 / 9.2 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.011 m | 8.3 / 14.0 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
+| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.015 m | 0.027 m | 10.1 / 16.4 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
 
 How these numbers are obtained:
 - **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).
@@ -110,12 +110,15 @@ How these numbers are obtained:
   to the ground truth by timestamp.
 - **Time per scan** is the wall time of one `LioPipeline::process_scan` call: preprocessing, propagation, deskew,
   IEKF update and map insertion. It was measured during a real-time (1×) bag replay on an AMD Ryzen 7 7745HX
-  (Release build).
+  (Release build, `num_threads: 4`).
 - Each dataset has its own config file, with the best configuration for each case. They do NOT hold the same values.
 
 ## Status and limitations
 - The map never shrinks: VoxelMap has no point removal.
 - No loop closure: `odom` drifts slowly by design.
+- The published covariance is optimistic: do not take it at face value when fusing the odometry with other sensors.
+  - Map planes count as independent of each other, although planes built from the same scans share their pose error.
+  - It describes the pose relative to the map, so it does not include the accumulated drift.
 
 ## Citations
 
