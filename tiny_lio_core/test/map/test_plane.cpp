@@ -8,6 +8,7 @@
 #include "tiny_lio_core/map/plane.hpp"
 
 using tiny_lio_core::map::fit_plane;
+using tiny_lio_core::map::is_crossed_by_its_beams;
 using tiny_lio_core::map::is_wider_than_range_noise;
 using tiny_lio_core::map::kMinPointsForPlaneFit;
 using tiny_lio_core::map::MapPoint;
@@ -469,6 +470,77 @@ TEST(IsWiderThanRangeNoiseTest, TheGroundSeenFromAboveIsAccepted)
             ASSERT_TRUE(plane->is_plane);
 
             ASSERT_TRUE(is_wider_than_range_noise(*plane, mean_beam_projector(points, sensor), kRangeSigmaM));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// is_crossed_by_its_beams
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr double kDegToRad        = M_PI / 180.0;
+constexpr double kMinBeamAngleRad = 2.0 * kDegToRad; // as in ntu_viral.yaml
+
+} // namespace
+
+// One LiDAR ring on a tree 57 m away: the points have real depth (0.7 m), far more than the range noise. The plane is the
+// fan swept by the laser. is_wider_than_range_noise accepts it, so only this check can reject it.
+TEST(IsCrossedByItsBeamsTest, TheFanOfOneRingIsRejected)
+{
+    constexpr double      kRangeM         = 57.0;
+    constexpr double      kDepthM         = 0.7;
+    constexpr double      kRingLengthM    = 0.7;
+    constexpr double      kVerticalSigmaM = 0.005; // a ring is almost flat
+    const Eigen::Vector3d sensor          = Eigen::Vector3d::Zero();
+
+    std::mt19937                           rng(kSeed);
+    std::uniform_real_distribution<double> along_beam(kRangeM, kRangeM + kDepthM);
+    std::uniform_real_distribution<double> along_ring(-0.5 * kRingLengthM, 0.5 * kRingLengthM);
+    std::normal_distribution<double>       vertical(0.0, kVerticalSigmaM);
+
+    for (int patch = 0; patch < kNumPatches; ++patch) {
+        std::vector<MapPoint> points;
+        for (int i = 0; i < kPointsPerPatch; ++i)
+            points.push_back(make_point(along_beam(rng), along_ring(rng), vertical(rng)));
+
+        const std::optional<Plane> plane = fit(points, kMaxNormalVarianceM2);
+        ASSERT_TRUE(plane.has_value());
+        ASSERT_TRUE(plane->is_plane); // premises: nothing else rejects it
+        const Eigen::Matrix3d beams = mean_beam_projector(points, sensor);
+        ASSERT_TRUE(is_wider_than_range_noise(*plane, beams, kRangeSigmaM));
+
+        ASSERT_FALSE(is_crossed_by_its_beams(*plane, beams, kMinBeamAngleRad));
+        ASSERT_TRUE(is_crossed_by_its_beams(*plane, beams, 0.0)); // 0: the check is off
+    }
+}
+
+// The threshold is the angle between the beams and the surface: a small patch seen from 20 m at 1.5° is rejected and at
+// 2.5° it is accepted, whatever the orientation of the patch and the side of the normal.
+TEST(IsCrossedByItsBeamsTest, TheThresholdIsTheAngleOfTheBeams)
+{
+    constexpr double kRangeM     = 20.0;
+    constexpr double kPatchSideM = 0.1; // small: all its beams have nearly the same angle
+
+    std::mt19937 rng(kSeed);
+    for (const Eigen::Vector3d& direction : {Eigen::Vector3d(0.0, 0.0, 1.0), Eigen::Vector3d(0.3, -0.5, 0.8)}) {
+        const Eigen::Vector3d       normal  = direction.normalized();
+        const Eigen::Vector3d       tangent = normal.cross(Eigen::Vector3d::UnitX()).normalized();
+        const std::vector<MapPoint> points
+                = make_plane_points(Eigen::Vector3d(1.0, 2.0, 3.0), normal, kPointsPerPatch, kPatchSideM, 0.0, rng);
+        Plane plane = fit(points, kMaxNormalVarianceM2).value();
+
+        for (const double angle_deg : {1.5, 2.5, 90.0}) {
+            SCOPED_TRACE(testing::Message() << angle_deg << " deg");
+            const double          angle  = angle_deg * kDegToRad;
+            const Eigen::Vector3d sensor = Eigen::Vector3d(1.0, 2.0, 3.0)
+                                         + kRangeM * (std::cos(angle) * tangent + std::sin(angle) * normal);
+            const Eigen::Matrix3d beams  = mean_beam_projector(points, sensor);
+
+            EXPECT_EQ(is_crossed_by_its_beams(plane, beams, kMinBeamAngleRad), angle_deg > 2.0);
+            plane.eigenvectors.col(0) = -plane.eigenvectors.col(0);
+            EXPECT_EQ(is_crossed_by_its_beams(plane, beams, kMinBeamAngleRad), angle_deg > 2.0);
         }
     }
 }

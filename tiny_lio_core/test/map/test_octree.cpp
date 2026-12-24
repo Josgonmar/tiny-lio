@@ -167,7 +167,7 @@ void expect_fit_matches_points(const Face& face)
 //   - every point of a leaf is inside the cube of its leaf;
 //   - a leaf with a plane has a symmetric PSD covariance;
 //   - a leaf with enough points that is not a plane can only be there because it cannot split any more, or because it is
-//     waiting: its plane is not wider than the range noise.
+//     waiting: its plane is not wider than the range noise, or it contains its own beams.
 void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
 {
     const double half_side_m = 0.5 * layer_side_m(params.voxel_size_m, node.layer);
@@ -184,7 +184,8 @@ void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
             EXPECT_TRUE(is_symmetric_psd(node.face.fit->plane_covariance));
         }
         if (node.face.points.size() >= kMinPointsForPlaneFit && !node.face.has_plane()) {
-            EXPECT_TRUE(node.layer == params.max_layer || params.range_sigma_m > 0.0) << "layer " << node.layer;
+            EXPECT_TRUE(node.layer == params.max_layer || params.range_sigma_m > 0.0 || params.min_beam_angle_rad > 0.0)
+                    << "layer " << node.layer;
         }
         EXPECT_FALSE(node.needs_refit);
         return;
@@ -904,4 +905,48 @@ TEST(OctoTreeTest, APatchSeenAgainFromAboveBecomesAPlane)
     insert_seen_from({0.1, 0.1, 20.0}, 200);
     EXPECT_TRUE(root.face.has_plane());
     expect_tree_invariants(root, params);
+}
+
+// One LiDAR ring on something with depth (a tree) 57 m away: the leaf takes the fan swept by the laser for a horizontal
+// plane, also with the range noise check. With a minimum beam angle it waits, without splitting, until the surface is
+// seen from another direction: here the same points, as if they were flat ground seen from above.
+TEST(OctoTreeTest, TheFanOfOneRingIsNotAPlaneUntilItIsSeenFromAnotherDirection)
+{
+    constexpr double kMinBeamAngleRad = 2.0 * M_PI / 180.0;
+
+    for (const double min_beam_angle_rad : {0.0, kMinBeamAngleRad}) {
+        SCOPED_TRACE(testing::Message() << "min_beam_angle_rad = " << min_beam_angle_rad);
+        OctoTreeParams params;
+        params.range_sigma_m      = 0.03;
+        params.min_beam_angle_rad = min_beam_angle_rad;
+
+        std::mt19937                           rng(kSeed); // the same points in both cases
+        std::uniform_real_distribution<double> uniform(0.1, 0.9);
+        std::normal_distribution<double>       ring_z(0.3, 0.005);
+        OctoNode                               root = make_root(params);
+
+        const auto insert_seen_from = [&](const Eigen::Vector3d& sensor, int count) {
+            for (int i = 0; i < count; ++i) {
+                MapPoint point        = make_point({uniform(rng), uniform(rng), ring_z(rng)});
+                point.sensor_position = sensor;
+                insert(root, point, params);
+            }
+            refit(root, params);
+            expect_tree_invariants(root, params);
+            ASSERT_TRUE(root.is_leaf());
+        };
+
+        // The first sensor position is IN the fan, so it does not say which side is the front: the points seen from above
+        // may go to either face.
+        const auto has_plane = [&root] {
+            return root.face.has_plane() || (root.back_face && root.back_face->has_plane());
+        };
+
+        insert_seen_from({-57.0, 0.5, 0.3}, 100);
+        EXPECT_EQ(has_plane(), min_beam_angle_rad == 0.0); // premise: without the check it is a plane
+
+        insert_seen_from({0.5, 0.5, 20.0}, 100);
+        EXPECT_TRUE(has_plane());
+        EXPECT_EQ(count_points(root), 200u);
+    }
 }

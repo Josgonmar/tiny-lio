@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 
 #include "tiny_lio_core/map/map_point.hpp"
 
@@ -67,6 +68,17 @@ bool is_wider_than_range_noise(
             return false;
     }
     return true;
+}
+
+bool is_crossed_by_its_beams(
+        const Plane&           plane,
+        const Eigen::Matrix3d& mean_beam_projector,
+        double                 min_beam_angle_rad) noexcept
+{
+    const Eigen::Vector3d normal      = plane.eigenvectors.col(0);
+    const double          mean_sin_sq = normal.dot(mean_beam_projector * normal); // mean of sin² α_i, in [0, 1]
+    const double          min_sin     = std::sin(min_beam_angle_rad);
+    return mean_sin_sq >= min_sin * min_sin;
 }
 
 Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const std::vector<MapPoint>& points)

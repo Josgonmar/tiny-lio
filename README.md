@@ -102,13 +102,13 @@ Both odometries describe the IMU:
 
 | Dataset | Sequence | Sensors | Duration / path | ATE RMSE | ATE max | Time per scan (p50 / p95) | Config |
 |---|---|---|---|---|---|---|---|
-| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.006 m | 0.015 m | 4.1 / 6.6 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
-| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.002 m | 0.007 m | 6.1 / 9.6 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
-| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.024 m | 8.0 / 13.2 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
-| [NTU VIRAL](https://ntu-aris.github.io/ntu_viral_dataset/) (real, hexacopter) | `spms_01` | Ouster OS1-16 (horizontal one, 10 Hz) + VectorNav VN-100 (~389 Hz) | 418 s / 580 m | 0.088 m | 0.259 m | 10.6 / 18.7 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
-| NTU VIRAL (real, hexacopter) | `spms_02` | same | 365 s / 750 m | 0.070 m | 0.208 m | 5.1 / 14.2 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
-| NTU VIRAL (real, hexacopter) | `eee_03` | same | 180 s / 135 m | 0.027 m | 0.084 m | 14.3 / 23.1 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
-| NTU VIRAL (real, hexacopter) | `nya_03` (indoor) | same | 409 s / 320 m | 0.025 m | 0.086 m | 8.7 / 12.0 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.006 m | 0.015 m | 5.0 / 9.0 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.007 m | 6.7 / 11.9 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
+| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.026 m | 8.8 / 15.7 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
+| [NTU VIRAL](https://ntu-aris.github.io/ntu_viral_dataset/) (real, hexacopter) | `spms_01` | Ouster OS1-16 (horizontal one, 10 Hz) + VectorNav VN-100 (~389 Hz) | 418 s / 580 m | 0.060 m | 0.178 m | 11.9 / 26.8 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `spms_02` | same | 365 s / 750 m | 0.072 m | 0.207 m | 6.1 / 18.8 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `eee_03` | same | 180 s / 135 m | 0.026 m | 0.083 m | 16.0 / 29.5 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `nya_03` (indoor) | same | 409 s / 320 m | 0.025 m | 0.086 m | 10.0 / 15.9 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
 
 How these numbers are obtained:
 - **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).

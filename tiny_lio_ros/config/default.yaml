@@ -72,6 +72,9 @@
         max_normal_variance_m2: 0.01 # [m^2] max variance along the normal to be a plane (plannar_threshold)
         in_plane_fraction: 0.1       # min in-plane variance, as a fraction of a full patch's L^2/12
         max_points_per_node: 100     # a leaf stops accepting points beyond this (max_points_size)
+        min_beam_angle_deg: 2.0      # [deg] a plane whose own beams are closer to it than this is not a surface: it is the fan
+                                     # swept by one LiDAR ring. 0: off. With 64 or more rings try less: it also drops the
+                                     # ground beyond 29x the height of the sensor
 
       publish:
         imu_rate_odometry: true      # odometry/imu: IMU prediction from the last posterior, at IMU rate

@@ -113,7 +113,7 @@ void split(OctoNode& node, const OctoTreeParams& params)
 }
 
 enum class FitResult {
-    Wait, // no plane yet, but splitting would not help: too few points, or not wider than the range noise
+    Wait, // no plane yet, but splitting would not help: too few points, or a single LiDAR ring
     IsPlane,
     NotAPlane
 };
@@ -123,7 +123,7 @@ FitResult fit_face(
         Face&                  face,
         const Eigen::Vector3d& node_center,
         const PlaneFitParams&  fit_params,
-        double                 range_sigma_m)
+        const OctoTreeParams&  params)
 {
     if (!face.fit)
         return FitResult::Wait;
@@ -142,11 +142,12 @@ FitResult fit_face(
     if (!fit.plane.is_plane)
         return FitResult::NotAPlane;
 
-    // One LiDAR ring spread by the range noise passes the conditions of fit_plane, but it is not a surface. It does not
-    // split: the children would be narrower with the same noise. Points seen from another direction can still make it a
-    // plane.
+    // The points of one LiDAR ring pass the conditions of fit_plane when they are spread along the beam, by the range
+    // noise or by the depth of what they hit, but that is not a surface. It does not split: the children would see the
+    // same ring, and be narrower. Points seen from another direction can still make it a plane.
     const Eigen::Matrix3d mean_beam_projector = fit.sum_beam_projector / fit.moments.num_points;
-    if (!is_wider_than_range_noise(fit.plane, mean_beam_projector, range_sigma_m)) {
+    if (!is_wider_than_range_noise(fit.plane, mean_beam_projector, params.range_sigma_m)
+        || !is_crossed_by_its_beams(fit.plane, mean_beam_projector, params.min_beam_angle_rad)) {
         fit.plane.is_plane = false;
         return FitResult::Wait;
     }
@@ -169,7 +170,7 @@ FitResult combine(FitResult a, FitResult b)
 // `leaf.face` has just got its first plane, fitted to all the points of the leaf. If some were seen from the other
 // side, that plane is a mixture of both: its position is wrong, but its normal is good enough to tell the sides apart.
 // Moves those points to back_face and fits both faces again.
-FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params, double range_sigma_m)
+FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params, const OctoTreeParams& params)
 {
     const bool one_side = std::all_of(leaf.face.points.begin(), leaf.face.points.end(), [&](const StoredPoint& point) {
         return belongs_to_front(leaf, point.sensor_position.cast<double>());
@@ -183,8 +184,8 @@ FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params, doubl
     for (const StoredPoint& point : leaf.face.points)
         add_point(belongs_to_front(leaf, point.sensor_position.cast<double>()) ? front : *back, point, leaf.center_W);
 
-    const FitResult front_result = fit_face(front, leaf.center_W, fit_params, range_sigma_m);
-    const FitResult back_result  = fit_face(*back, leaf.center_W, fit_params, range_sigma_m);
+    const FitResult front_result = fit_face(front, leaf.center_W, fit_params, params);
+    const FitResult back_result  = fit_face(*back, leaf.center_W, fit_params, params);
 
     if (front.has_plane() || back->has_plane()) {
         leaf.face      = std::move(front);
@@ -267,11 +268,11 @@ void refit(OctoNode& root, const OctoTreeParams& params)
     const PlaneFitParams fit_params = plane_fit_params_for_layer(params, root.layer);
     const bool           had_plane  = root.face.has_plane();
 
-    FitResult result = fit_face(root.face, root.center_W, fit_params, params.range_sigma_m);
+    FitResult result = fit_face(root.face, root.center_W, fit_params, params);
     if (root.back_face)
-        result = combine(result, fit_face(*root.back_face, root.center_W, fit_params, params.range_sigma_m));
+        result = combine(result, fit_face(*root.back_face, root.center_W, fit_params, params));
     else if (!had_plane && result == FitResult::IsPlane)
-        result = separate_faces(root, fit_params, params.range_sigma_m);
+        result = separate_faces(root, fit_params, params);
 
     if (result == FitResult::NotAPlane && root.layer < params.max_layer) {
         split(root, params);

@@ -235,6 +235,14 @@ NodeParams declare_params(rclcpp::Node& node)
     lio.map.max_points_per_node = static_cast<std::size_t>(
             declare<int>(node, "map.max_points_per_node", static_cast<int>(lio.map.max_points_per_node), "[-]"));
 
+    const double min_beam_angle_deg = declare<double>(
+            node, "map.min_beam_angle_deg", lio.map.min_beam_angle_rad / kDegToRad,
+            "min angle between a plane and its beams [deg], 0: off");
+    if (!(min_beam_angle_deg >= 0.0 && min_beam_angle_deg < 90.0)) { // also false for NaN
+        throw std::invalid_argument("map.min_beam_angle_deg must be in [0, 90)");
+    }
+    lio.map.min_beam_angle_rad = min_beam_angle_deg * kDegToRad;
+
     lio.num_threads = declare<int>(node, "num_threads", lio.num_threads, "threads of the plane search and map refit");
     if (lio.num_threads < 1) {
         throw std::invalid_argument("num_threads must be >= 1");

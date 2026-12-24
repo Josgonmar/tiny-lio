@@ -81,6 +81,7 @@
         max_normal_variance_m2: 0.01
         in_plane_fraction: 0.1
         max_points_per_node: 100
+        min_beam_angle_deg: 2.0      # see default.yaml
 
       publish:
         imu_rate_odometry: true

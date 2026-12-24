@@ -49,6 +49,9 @@ struct OctoTreeParams
     // 0 disables the check. LioPipeline always sets it from the sigmas of the sensor model, so that there is one value.
     double range_sigma_m = 0.0;
 
+    // Minimum angle between a plane and the beams that built it [rad], see is_crossed_by_its_beams. 0 disables the check.
+    double min_beam_angle_rad = 0.0;
+
     // A face of a leaf stops accepting points when it has this many (extra points are dropped). It bounds the memory
     // and the cost of a split (O(N)); a refit does not depend on it. PV-LIO: 1000.
     std::size_t max_points_per_node = 1000;
@@ -60,7 +63,7 @@ struct FaceFit
     PlaneMoments moments; // running sums over ALL the points of the face, about the node's center_W
 
     // Σ u_i u_iᵀ over the same points, u_i: unit vector of the beam of point i, world axes [-]. For
-    // is_wider_than_range_noise.
+    // is_wider_than_range_noise and is_crossed_by_its_beams.
     Eigen::Matrix3d sum_beam_projector = Eigen::Matrix3d::Zero();
 
     Plane plane; // valid only if plane.is_plane. Its normal points to the side the face was seen from
@@ -147,8 +150,9 @@ void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params)
 // position of its first point, and its plane_covariance computed.
 // The first time a leaf gets a plane, the points seen from the other side are moved to back_face and both faces are
 // fitted again. That is O(N), but only then: later points go straight to their face.
-// A fit that is a plane but not clearly wider than the range noise (see is_wider_than_range_noise) is not used, and the
-// leaf waits for more points instead of splitting: its children would be narrower, with the same noise.
+// A fit that is a plane but not clearly wider than the range noise (see is_wider_than_range_noise), or that contains its
+// own beams (see is_crossed_by_its_beams), is not used, and the leaf waits for more points instead of splitting: its
+// children would see the same ring, with the same noise.
 // A leaf with a face whose fit is NOT a plane is split (if layer < max_layer): the points of both faces go to the
 // children, which are refitted in turn.
 void refit(OctoNode& root, const OctoTreeParams& params);

@@ -169,6 +169,8 @@ TEST(LioParamsTest, TheDefaultsAreThePvLioValuesInOurConventions)
     EXPECT_DOUBLE_EQ(params.iekf.linearization.sigmas.range_m, 0.04);
     EXPECT_NEAR(params.iekf.linearization.sigmas.bearing_rad, 0.1 * M_PI / 180.0, 1e-15);  // 0.1° in rad
 
+    EXPECT_NEAR(params.map.min_beam_angle_rad, 2.0 * M_PI / 180.0, 1e-15);  // ours, 2° in rad
+
     // Q_c = Q_PV · Δt on the diagonal, and nothing off it.
     using tiny_lio_core::state::NoiseIdx;
     EXPECT_DOUBLE_EQ(params.noise_density_cov(NoiseIdx::NG, NoiseIdx::NG), 0.05 * kImuPeriodSecs);

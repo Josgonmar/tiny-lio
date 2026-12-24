@@ -120,6 +120,25 @@ bool is_wider_than_range_noise(
         const Eigen::Matrix3d& mean_beam_projector,
         double                 range_sigma_m) noexcept;
 
+// Do the beams of the points hit the plane at an angle of at least `min_beam_angle_rad`?
+//
+// Far away, a voxel is only crossed by one LiDAR ring. The points of a ring always lie on the flat fan that the laser
+// sweeps, so if they have some depth (leaves of a tree, an oblique wall) fit_plane fits the fan, not a surface. It is
+// wider than the range noise, so is_wider_than_range_noise accepts it. But a fan contains its own beams, and a real
+// surface seen edge-on returns nothing. With α_i the angle between the beam u_i and the plane, nᵀ u_i = ± sin α_i, so
+//
+//   nᵀ U n = mean_i( sin² α_i ) ≥ sin²(min_beam_angle_rad),        U = 1/N Σ u_i u_iᵀ        [-]
+//
+// The price: flat ground is rejected beyond h / sin(min_beam_angle_rad) from a sensor at height h (29 h for 2°). The more
+// rings the LiDAR has, the fewer fans there are and the more good ground is lost, so a dense LiDAR may want less.
+//
+// plane, mean_beam_projector : as in is_wider_than_range_noise.
+// min_beam_angle_rad         : in [0, π/2]. With 0 the answer is always yes.
+bool is_crossed_by_its_beams(
+        const Plane&           plane,
+        const Eigen::Matrix3d& mean_beam_projector,
+        double                 min_beam_angle_rad) noexcept;
+
 // Covariance of the plane parameters (n, c) caused by the noise of the points that fitted it.
 //
 // First-order error propagation, with the point errors independent of each other:

@@ -23,6 +23,7 @@ constexpr double kDownsampleVoxelM = 0.4; // down_sample_size
 
 constexpr double kRangeSigmaM       = 0.04;    // ranging_cov: σ_r [m]
 constexpr double kBearingSigmaDeg   = 0.1;     // angle_cov: σ_θ [deg]
+constexpr double kMinBeamAngleDeg   = 2.0;     // ours: planes that contain their own beams are rejected [deg]
 constexpr double kGyroNoiseVar      = 0.05;    // gyr_cov [(rad/s)²], variance PER SAMPLE
 constexpr double kAccelNoiseVar     = 0.2;     // acc_cov [(m/s²)²]
 constexpr double kGyroBiasNoiseVar  = 2.66e-4; // b_gyr_cov
@@ -75,6 +76,8 @@ LioParams default_lio_params(const Eigen::Isometry3d& I_T_L, double imu_period_s
     // Gates, minimum range, iterations and tolerances keep the defaults of their structs.
     params.iekf.linearization.sigmas.range_m     = kRangeSigmaM;
     params.iekf.linearization.sigmas.bearing_rad = kBearingSigmaDeg * kDegToRad;
+
+    params.map.min_beam_angle_rad = kMinBeamAngleDeg * kDegToRad;
 
     // Q_c = Q_PV · Δt: PV-LIO adds dt² Q, we add Δt Q_c.
     params.noise_density_cov = state::NoiseCov::Zero();
