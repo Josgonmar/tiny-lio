@@ -18,6 +18,8 @@ using tiny_lio_core::map::fit_plane;
 using tiny_lio_core::map::passes_gates;
 using tiny_lio_core::map::plane_covariance;
 using tiny_lio_core::map::point_plane_residual;
+using tiny_lio_core::map::kSensorSideSigmas;
+using tiny_lio_core::map::sensor_is_behind;
 
 namespace {
 
@@ -609,4 +611,36 @@ TEST(PointPlaneGatesTest, HeightAboveThePlaneIsNotInPlaneDistance)
     EXPECT_TRUE(gates(plane, make_query(plane, 0.5, 0.5, kHugeVarianceM2)));
     EXPECT_TRUE(gates(plane, make_query(plane, 0.5, -0.5, kHugeVarianceM2)));
     EXPECT_FALSE(gates(plane, make_query(plane, 0.7, 0.5, kHugeVarianceM2)));
+}
+
+// Plane z = 0 with normal +z, hand-computed: σ² = 1e-6 rad² for the tilts of n (n_x, n_y) and 1e-4 m² for the height of
+// c, no cross term. A sensor at (x, 0, −d) then has σ_d² = 1e-6 x² + 1e-4.
+TEST(SensorIsBehindTest, NeedsASignificantDistanceThatGrowsWithTheRange)
+{
+    Plane plane;
+    plane.center       = Eigen::Vector3d::Zero();
+    plane.eigenvectors.col(0) = Eigen::Vector3d::UnitZ();
+    plane.eigenvectors.col(1) = Eigen::Vector3d::UnitX();
+    plane.eigenvectors.col(2) = Eigen::Vector3d::UnitY();
+    Matrix6d plane_cov = Matrix6d::Zero();
+    plane_cov(0, 0) = plane_cov(1, 1) = 1e-6; // n_x, n_y
+    plane_cov(5, 5)                   = 1e-4; // c_z
+
+    for (const double x : {0.0, 10.0, 50.0}) {
+        const double limit_m = kSensorSideSigmas * std::sqrt(1e-6 * x * x + 1e-4);
+        EXPECT_FALSE(sensor_is_behind(plane, plane_cov, {x, 0.0, -0.99 * limit_m})) << "x = " << x;
+        EXPECT_TRUE(sensor_is_behind(plane, plane_cov, {x, 0.0, -1.01 * limit_m})) << "x = " << x;
+        EXPECT_FALSE(sensor_is_behind(plane, plane_cov, {x, 0.0, 1.01 * limit_m})) << "x = " << x; // in front
+    }
+}
+
+// With a perfect plane there is nothing to doubt: only the sign counts. On the plane itself the sensor is not behind.
+TEST(SensorIsBehindTest, WithoutNoiseOnlyTheSignCounts)
+{
+    Plane plane;
+    plane.center       = Eigen::Vector3d::Zero();
+    plane.eigenvectors = Eigen::Matrix3d::Identity(); // n = +x
+    EXPECT_TRUE(sensor_is_behind(plane, Matrix6d::Zero(), {-1e-3, 5.0, 5.0}));
+    EXPECT_FALSE(sensor_is_behind(plane, Matrix6d::Zero(), {0.0, 5.0, 5.0}));
+    EXPECT_FALSE(sensor_is_behind(plane, Matrix6d::Zero(), {1e-3, 5.0, 5.0}));
 }

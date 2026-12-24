@@ -93,6 +93,33 @@ inline double signed_distance_to_plane(const Plane& plane, const Eigen::Vector3d
     return plane.eigenvectors.col(0).dot(point - plane.center);
 }
 
+// How many times wider than the range noise a plane must be (see is_wider_than_range_noise). Chosen, not derived: real
+// surfaces in small leaves are lost if it is larger, and planes made of noise are accepted if it is smaller.
+constexpr double kRangeNoiseSigmas = 3.0;
+
+// Is the plane wider than what the range noise alone can produce, in BOTH in-plane directions?
+//
+// Far away, one LiDAR ring leaves a line of points in a voxel. The range noise σ_r spreads them along the beam and
+// turns the line into a thin strip that fit_plane accepts. Its normal is perpendicular to the ring and to the beam,
+// whatever the real surface is: a ring on a vertical wall gives a horizontal plane. With u_i the unit vector of the beam
+// of point i, the noise adds σ_r² mean_i( (u_iᵀ v_m)² ) to the variance λ_m along v_m, so the plane is only believed if
+//
+//   λ_m ≥ (kRangeNoiseSigmas σ_r)² v_mᵀ U v_m,   U = 1/N Σ u_i u_iᵀ        for m = 1 and m = 2        [m²]
+//
+// Seen from the front u_i ⟂ v_m, so nothing is required. Both directions matter: in a leaf smaller than the noise, the
+// widest direction (m = 2) is the one along the beam.
+//
+// All the beams count, not only one: a patch seen first at a shallow angle and then from the front is believed once
+// enough of its points come from the front.
+//
+// plane               : result of fit_plane. The sign of its normal does not matter.
+// mean_beam_projector : U, over the points of the plane and in its frame [-]. The sign of the u_i does not matter.
+// range_sigma_m       : σ_r, noise of the LiDAR along the beam [m]. With 0 the answer is always yes.
+bool is_wider_than_range_noise(
+        const Plane&           plane,
+        const Eigen::Matrix3d& mean_beam_projector,
+        double                 range_sigma_m) noexcept;
+
 // Covariance of the plane parameters (n, c) caused by the noise of the points that fitted it.
 //
 // First-order error propagation, with the point errors independent of each other:

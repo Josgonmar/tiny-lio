@@ -52,6 +52,23 @@ void orient_towards(Plane& plane, const Eigen::Vector3d& sensor_position)
         plane.eigenvectors.col(0) = -plane.eigenvectors.col(0);
 }
 
+bool is_wider_than_range_noise(
+        const Plane&           plane,
+        const Eigen::Matrix3d& mean_beam_projector,
+        double                 range_sigma_m) noexcept
+{
+    const double min_width_m  = kRangeNoiseSigmas * range_sigma_m;
+    const double min_width_m2 = min_width_m * min_width_m;
+
+    for (int m = 1; m <= 2; ++m) {
+        const Eigen::Vector3d v          = plane.eigenvectors.col(m);
+        const double          along_beam = v.dot(mean_beam_projector * v); // mean of (u_iᵀ v)², in [0, 1]
+        if (plane.eigenvalues(m) < min_width_m2 * along_beam)
+            return false;
+    }
+    return true;
+}
+
 Eigen::Matrix<double, 6, 6> plane_covariance(const Plane& plane, const std::vector<MapPoint>& points)
 {
     assert(points.size() >= kMinPointsForPlaneFit && "plane_covariance: the plane needs a valid fit");

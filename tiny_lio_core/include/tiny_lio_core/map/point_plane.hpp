@@ -52,6 +52,27 @@ PointPlaneResidual point_plane_residual(
         const Eigen::Matrix<double, 6, 6>& plane_cov,
         const MapPoint&                    point) noexcept;
 
+// Confidence needed to say that a sensor is behind a plane, in standard deviations (see sensor_is_behind).
+constexpr double kSensorSideSigmas = 3.0;
+
+// Is the sensor at `sensor_position` behind the plane, that is, on the side its normal does NOT point to? Then its beams
+// cannot have hit this face of the surface.
+//
+// The sign of d = nᵀ (s − c) alone is not enough. d is the residual of the point s, so its variance comes from the same
+// formula, with no noise in s:
+//
+//   σ_d² = J Σ_plane Jᵀ,     J = [ (s − c)ᵀ , −nᵀ ]        [m²]
+//
+// Through (s − c) the error of the normal is multiplied by the distance to the sensor: with 0.5° of error, a sensor 30 m
+// away moves 26 cm with respect to the plane. A LiDAR close to the ground, or in line with a wall, is nearer to the plane
+// than that and the sign of d is a coin toss. So the answer is yes only if d < −kSensorSideSigmas σ_d. In doubt, no.
+//
+// plane, plane_cov : as in point_plane_residual.
+bool sensor_is_behind(
+        const Plane&                       plane,
+        const Eigen::Matrix<double, 6, 6>& plane_cov,
+        const Eigen::Vector3d&             sensor_position) noexcept;
+
 // Thresholds of the two gates of passes_gates, both in standard deviations (dimensionless). They are not
 // derived from anything: they trade rejected good matches against accepted bad ones, so they are meant to be
 // tuned with data (step 8). 3 covers about 99.7 % of a Gaussian along one axis. PV-LIO uses 3 for both.

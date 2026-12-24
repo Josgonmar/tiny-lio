@@ -26,8 +26,8 @@ namespace tiny_lio_core::map {
 //
 // The two sides of a thin wall can fall in the same leaf. Fitted together they give one plane in the middle of the
 // wall, where there is no surface. A beam only hits the side that faces the sensor, so the points are told apart by the
-// sensor position s they were seen from: the sign of nᵀ (s − c), with n and c of the plane of the leaf. Each side is a
-// Face with its own points and plane.
+// sensor position s they were seen from: the sign of nᵀ (s − c), with n and c of the plane of the leaf, when it is
+// significant (see sensor_is_behind). Each side is a Face with its own points and plane.
 
 constexpr int    kNumChildren           = 8;        // octants of a cube
 constexpr double kUniformVarianceFactor = 1.0 / 12; // variance of a uniform distribution of width L is L²/12
@@ -45,6 +45,10 @@ struct OctoTreeParams
     double max_normal_variance_m2 = 1e-2; // max variance along the normal [m²], any layer (sensor noise). PV-LIO: 0.01
     double in_plane_fraction      = 0.1;  // min in-plane variance as a fraction of the full patch value L²/12 [-]
 
+    // σ_r, noise of the LiDAR along the beam [m]: a plane must be clearly wider than it, see is_wider_than_range_noise.
+    // 0 disables the check. LioPipeline always sets it from the sigmas of the sensor model, so that there is one value.
+    double range_sigma_m = 0.0;
+
     // A face of a leaf stops accepting points when it has this many (extra points are dropped). It bounds the memory
     // and the cost of a split (O(N)); a refit does not depend on it. PV-LIO: 1000.
     std::size_t max_points_per_node = 1000;
@@ -54,7 +58,12 @@ struct OctoTreeParams
 struct FaceFit
 {
     PlaneMoments moments; // running sums over ALL the points of the face, about the node's center_W
-    Plane        plane;   // valid only if plane.is_plane. Its normal points to the side the face was seen from
+
+    // Σ u_i u_iᵀ over the same points, u_i: unit vector of the beam of point i, world axes [-]. For
+    // is_wider_than_range_noise.
+    Eigen::Matrix3d sum_beam_projector = Eigen::Matrix3d::Zero();
+
+    Plane plane; // valid only if plane.is_plane. Its normal points to the side the face was seen from
     Eigen::Matrix<double, 6, 6> plane_covariance = Eigen::Matrix<double, 6, 6>::Zero(); // (n, c), see plane.hpp
 };
 
@@ -129,7 +138,8 @@ Eigen::Vector3d child_center(
 // Adds `point` (world frame, MUST be inside the cube of `root`) to the leaf that contains it, creating the
 // nodes on the way. It does NOT fit anything: call refit() after inserting a batch (e.g. one scan), so each
 // node is fitted once per batch and not once per point. If the leaf has a plane, the point goes to the face that its
-// sensor position can see. If that face is full (params.max_points_per_node) the point is dropped.
+// sensor position can see (in doubt, to the face that has the plane). If that face is full (params.max_points_per_node)
+// the point is dropped.
 void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params);
 
 // Refits every leaf below `root` that received points since its last refit. A leaf with fewer than
@@ -137,6 +147,8 @@ void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params)
 // position of its first point, and its plane_covariance computed.
 // The first time a leaf gets a plane, the points seen from the other side are moved to back_face and both faces are
 // fitted again. That is O(N), but only then: later points go straight to their face.
+// A fit that is a plane but not clearly wider than the range noise (see is_wider_than_range_noise) is not used, and the
+// leaf waits for more points instead of splitting: its children would be narrower, with the same noise.
 // A leaf with a face whose fit is NOT a plane is split (if layer < max_layer): the points of both faces go to the
 // children, which are refitted in turn.
 void refit(OctoNode& root, const OctoTreeParams& params);

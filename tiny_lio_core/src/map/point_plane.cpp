@@ -54,6 +54,22 @@ PointPlaneResidual point_plane_residual(
     return point_residual;
 }
 
+bool sensor_is_behind(
+        const Plane&                       plane,
+        const Eigen::Matrix<double, 6, 6>& plane_cov,
+        const Eigen::Vector3d&             sensor_position) noexcept
+{
+    // The usual case, and the cheap one: in front, whatever the variance.
+    if (signed_distance_to_plane(plane, sensor_position) >= 0.0)
+        return false;
+
+    MapPoint sensor; // zero covariance: the position of the sensor is taken as exact
+    sensor.position = sensor_position;
+
+    const PointPlaneResidual distance = point_plane_residual(plane, plane_cov, sensor);
+    return distance.value_m * distance.value_m > kSensorSideSigmas * kSensorSideSigmas * distance.variance_m2;
+}
+
 bool passes_patch_gate(
         const Plane&      plane,
         const MapPoint&   point,

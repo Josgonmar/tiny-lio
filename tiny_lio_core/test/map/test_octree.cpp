@@ -155,6 +155,9 @@ void expect_fit_matches_points(const Face& face)
     EXPECT_EQ(face.fit->moments.sum_cov, expected.sum_cov);
     EXPECT_EQ(face.fit->moments.sum_r_cov, expected.sum_r_cov);
     EXPECT_EQ(face.fit->moments.sum_rr_cov, expected.sum_rr_cov);
+
+    // Every projector has trace 1 (unit vectors), so the sum counts the points.
+    EXPECT_NEAR(face.fit->sum_beam_projector.trace(), expected.num_points, 1e-9 * expected.num_points);
 }
 
 // Properties that must hold for any tree after refit(), whatever the points were:
@@ -163,7 +166,8 @@ void expect_fit_matches_points(const Face& face)
 //   - children are placed and numbered as child_center / layer + 1 say;
 //   - every point of a leaf is inside the cube of its leaf;
 //   - a leaf with a plane has a symmetric PSD covariance;
-//   - a leaf with enough points that is not a plane can only be there because it cannot split any more.
+//   - a leaf with enough points that is not a plane can only be there because it cannot split any more, or because it is
+//     waiting: its plane is not wider than the range noise.
 void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
 {
     const double half_side_m = 0.5 * layer_side_m(params.voxel_size_m, node.layer);
@@ -180,7 +184,7 @@ void expect_tree_invariants(const OctoNode& node, const OctoTreeParams& params)
             EXPECT_TRUE(is_symmetric_psd(node.face.fit->plane_covariance));
         }
         if (node.face.points.size() >= kMinPointsForPlaneFit && !node.face.has_plane()) {
-            EXPECT_EQ(node.layer, params.max_layer);
+            EXPECT_TRUE(node.layer == params.max_layer || params.range_sigma_m > 0.0) << "layer " << node.layer;
         }
         EXPECT_FALSE(node.needs_refit);
         return;
@@ -619,6 +623,49 @@ TEST(OctoTreeTest, ASurfaceSeenFromOneSideHasOneFace)
     EXPECT_EQ(root.face.points.size(), 90u);
 }
 
+// Flat ground with the noise its covariances claim, mapped from nearby and then seen from 40 m away by a sensor 0.3 m above
+// it (0.4°). The error of a normal fitted to 10 points is enough to put that sensor below the plane in many of the
+// trials, but never by a significant distance: the ground must not get a second face.
+TEST(OctoTreeTest, ASurfaceSeenAtAShallowAngleHasOneFace)
+{
+    constexpr int    kTrials        = 200;
+    constexpr int    kPointsPerSide = 10;
+    constexpr double kGroundZ       = 0.5;
+    constexpr double kSensorHeightM = 0.3;
+
+    const OctoTreeParams                   params;
+    std::mt19937                           rng(kSeed);
+    std::uniform_real_distribution<double> uniform(0.05, 0.95);
+    std::normal_distribution<double>       noise(0.0, kPointSigmaM);
+
+    int planes          = 0;
+    int below_the_plane = 0;
+    for (int trial = 0; trial < kTrials; ++trial) {
+        OctoNode   root             = make_root(params);
+        const auto insert_seen_from = [&](const Eigen::Vector3d& sensor_position) {
+            for (int i = 0; i < kPointsPerSide; ++i) {
+                MapPoint point        = make_point({uniform(rng), uniform(rng), kGroundZ + noise(rng)});
+                point.sensor_position = sensor_position;
+                insert(root, point, params);
+            }
+            refit(root, params);
+        };
+        const Eigen::Vector3d far_sensor(40.0, 0.5, kGroundZ + kSensorHeightM);
+
+        insert_seen_from({3.0, 0.5, kGroundZ + kSensorHeightM});
+        if (!root.face.has_plane())
+            continue; // 10 random points can be too close to a line
+        ++planes;
+        below_the_plane += signed_distance_to_plane(root.face.fit->plane, far_sensor) < 0.0 ? 1 : 0;
+
+        insert_seen_from(far_sensor);
+        EXPECT_EQ(root.back_face, nullptr) << "trial " << trial;
+        EXPECT_EQ(root.face.points.size(), 2u * kPointsPerSide);
+    }
+    EXPECT_GT(planes, kTrials / 2);           // premises: most of the trials count, and the sign alone would have been
+    EXPECT_GT(below_the_plane, kTrials / 10); // wrong often
+}
+
 // After separating, `face` is left with 3 points (no plane) and back_face has one. The next points must still find their
 // face, with the normal of back_face reversed.
 TEST(OctoTreeTest, TheFaceWithoutAPlaneStillGetsItsPoints)
@@ -780,4 +827,81 @@ TEST(OctoTreeTest, SplitsKeepThePointsInTheSamePlaceOfTheWorld)
         EXPECT_LT((found->sensor_position - expected.sensor_position).norm(), kSensorTolM);
     }
     EXPECT_GE(deepest_layer, 2); // premise: the offsets were moved more than once
+}
+
+// One LiDAR ring on a wall 35 m away: a horizontal line of points, spread along the beam (x) by the range noise. The
+// large leaves reject it with in_plane_fraction, but without the check the small ones (0.25 m and below) take it for a
+// horizontal plane. With the check no leaf has a plane, however deep the tree goes.
+TEST(OctoTreeTest, ARingSpreadByTheRangeNoiseIsNotAPlane)
+{
+    constexpr double      kRangeSigmaM = 0.03;
+    const Eigen::Vector3d sensor(-35.0, 0.5, 0.3);
+
+    std::normal_distribution<double>       wall_x(0.3, kRangeSigmaM);
+    std::normal_distribution<double>       ring_z(0.3, 0.005);
+    std::uniform_real_distribution<double> ring_y(0.0, 1.0);
+
+    for (const double range_sigma_m : {0.0, kRangeSigmaM}) {
+        OctoTreeParams params;
+        params.range_sigma_m = range_sigma_m;
+
+        std::mt19937 rng(kSeed); // the same points in both cases
+        OctoNode     root = make_root(params);
+        for (int i = 0; i < kPointsPerSurface; ++i) {
+            MapPoint point        = make_point({wall_x(rng), ring_y(rng), ring_z(rng)});
+            point.sensor_position = sensor;
+            insert(root, point, params);
+        }
+        refit(root, params);
+        expect_tree_invariants(root, params);
+
+        std::vector<const OctoNode*> leaves;
+        collect_leaves(root, leaves);
+        int num_horizontal_planes = 0;
+        int num_planes            = 0;
+        for (const OctoNode* leaf : leaves) {
+            if (!leaf->face.has_plane())
+                continue;
+            ++num_planes;
+            if (std::abs(leaf->face.fit->plane.eigenvectors.col(0).z()) > 0.95)
+                ++num_horizontal_planes;
+        }
+
+        if (range_sigma_m == 0.0)
+            ASSERT_GE(num_horizontal_planes, 3); // premise: the points do pass the other conditions
+        else
+            EXPECT_EQ(num_planes, 0);
+        EXPECT_EQ(count_points(root), static_cast<std::size_t>(kPointsPerSurface)); // rejected, not lost
+    }
+}
+
+// A small patch of ground (25 cm, 7 cm of std) seen at a shallow angle is too narrow for a noise of 3 cm along the
+// beam: no plane. As points seen from above arrive, less and less of its width can be noise, and it becomes a plane. The
+// FIRST point is always a shallow one, so its sensor position alone would never let that happen.
+TEST(OctoTreeTest, APatchSeenAgainFromAboveBecomesAPlane)
+{
+    OctoTreeParams params;
+    params.voxel_size_m  = 0.25;
+    params.range_sigma_m = 0.03;
+
+    std::mt19937                           rng(kSeed);
+    std::uniform_real_distribution<double> uniform(0.0, params.voxel_size_m);
+    OctoNode                               root = make_root(params);
+
+    const auto insert_seen_from = [&](const Eigen::Vector3d& sensor, int count) {
+        for (int i = 0; i < count; ++i) {
+            MapPoint point        = make_point({uniform(rng), uniform(rng), 0.1});
+            point.sensor_position = sensor;
+            insert(root, point, params);
+        }
+        refit(root, params);
+    };
+
+    insert_seen_from({-20.0, 0.1, 0.5}, 50); // ~1° above the ground
+    EXPECT_FALSE(root.face.has_plane());
+    ASSERT_TRUE(root.is_leaf()); // it waits: splitting would only make it narrower
+
+    insert_seen_from({0.1, 0.1, 20.0}, 200);
+    EXPECT_TRUE(root.face.has_plane());
+    expect_tree_invariants(root, params);
 }

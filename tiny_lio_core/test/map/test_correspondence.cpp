@@ -521,3 +521,23 @@ TEST(CorrespondenceTest, APointOnlyMatchesTheSideOfTheWallItsSensorSees)
     EXPECT_NEAR(front->plane_normal.x(), 1.0, kTol);
     EXPECT_NEAR(back->plane_normal.x(), -1.0, kTol);
 }
+
+// The side only rejects a match when it is certain. Seen from 30 m away, a plane fitted to 10 points does not say whether
+// a sensor 5 cm below it is in front or behind, but it does for one 5 m below.
+TEST(CorrespondenceTest, AnUncertainSideDoesNotRejectTheMatch)
+{
+    constexpr double kFloorZ = 0.5;
+
+    std::mt19937          rng(kSeed);
+    std::vector<MapPoint> floor = horizontal_patch(rng, 10, kFloorZ, 0.0, 1.0, 0.0, 1.0);
+    for (MapPoint& point : floor) point.sensor_position = Eigen::Vector3d(0.5, 0.5, 2.0);
+    VoxelMap map{OctoTreeParams{}};
+    map.insert_batch(floor);
+
+    MapPoint query        = query_at({0.5, 0.5, kFloorZ});
+    query.sensor_position = Eigen::Vector3d(30.0, 0.5, kFloorZ - 0.05);
+    EXPECT_TRUE(find_correspondence(map, query, GateParams{}).has_value());
+
+    query.sensor_position = Eigen::Vector3d(30.0, 0.5, kFloorZ - 5.0);
+    EXPECT_FALSE(find_correspondence(map, query, GateParams{}).has_value());
+}

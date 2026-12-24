@@ -31,7 +31,7 @@ struct LioParams
     state::State::Cov initial_covariance
             = state::State::Cov::Identity(); // P_0 of the first scan; must be positive definite
     state::StaticInitParams static_init;     // window and thresholds of the static initialization
-    map::OctoTreeParams     map;             // voxel map
+    map::OctoTreeParams     map; // voxel map. Its range_sigma_m is ignored: the pipeline uses the one of `iekf`
 
     // Preprocessing. Both depend on the sensor. A default-constructed LioParams leaves them disabled (no range limits,
     // keep every point, no downsampling); default_lio_params enables them.

@@ -227,6 +227,16 @@ TEST_F(LioPipelineTest, TheFirstScanInitializesTheStateAndSeedsTheMap)
     EXPECT_FALSE(result.update_ok);
 }
 
+// The map rejects the planes made of range noise with the σ_r of the sensor model, whatever its own parameters say: two
+// values could disagree.
+TEST_F(LioPipelineTest, TheMapUsesTheRangeNoiseOfTheSensorModel)
+{
+    params_.iekf.linearization.sigmas.range_m = 0.07;
+    params_.map.range_sigma_m                 = 0.5;
+    const LioPipeline lio(params_);
+    EXPECT_DOUBLE_EQ(lio.map().params().range_sigma_m, 0.07);
+}
+
 // The first map is built with the world positions of the scan and the pose uncertainty of P_0 (option B): every stored
 // point has the covariance that scan_to_map_points gives for (x_0, P_0's pose block). With a big P_0 pose block the pose
 // term dominates, so a map built without it, or with another covariance, differs a lot.

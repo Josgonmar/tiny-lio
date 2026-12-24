@@ -4,6 +4,8 @@
 #include <optional>
 #include <utility>
 
+#include "tiny_lio_core/map/point_plane.hpp"
+
 namespace tiny_lio_core::map {
 
 namespace {
@@ -26,19 +28,29 @@ OctoNode& get_or_create_child(OctoNode& parent, int index, const OctoTreeParams&
     return *slot;
 }
 
+// Adds to the sums of `fit` one point of the node centered at `node_center`.
+void add_to_fit(FaceFit& fit, const StoredPoint& point, const Eigen::Vector3d& node_center)
+{
+    fit.moments.add(point);
+
+    const Eigen::Vector3d position = node_center + point.offset_center.cast<double>();
+    const Eigen::Vector3d beam     = (position - point.sensor_position.cast<double>()).normalized();
+    fit.sum_beam_projector += beam * beam.transpose();
+}
+
 // The ONLY way to add a point to a face: the fit must exist from kMinPointsForPlaneFit points on, and its running sums
 // must always describe exactly the points of the face.
-// The offset of `point` must be measured from the center of the node of the face.
-void add_point(Face& face, const StoredPoint& point)
+// The offset of `point` must be measured from `node_center`, the center of the node of the face.
+void add_point(Face& face, const StoredPoint& point, const Eigen::Vector3d& node_center)
 {
     face.points.push_back(point);
 
     if (face.fit) {
-        face.fit->moments.add(point);
+        add_to_fit(*face.fit, point, node_center);
     } else if (face.points.size() >= kMinPointsForPlaneFit) {
         // The sums start now: they need the points that were waiting too, not only this one.
         face.fit = std::make_unique<FaceFit>();
-        for (const StoredPoint& stored : face.points) face.fit->moments.add(stored);
+        for (const StoredPoint& stored : face.points) add_to_fit(*face.fit, stored, node_center);
     }
 }
 
@@ -55,14 +67,17 @@ StoredPoint move_to_node(const StoredPoint& point, const Eigen::Vector3d& old_ce
     return moved;
 }
 
-// Is the sensor on the side `leaf.face` is seen from? The two faces are parallel and opposite, so if only back_face has
-// a plane the answer is the opposite of what it says. With no plane at all, everything belongs to `leaf.face`.
+// Does a point seen from `sensor_position` belong to `leaf.face`? The two faces are parallel and opposite, so if only
+// back_face has a plane the answer is the opposite of what it says. With no plane at all, everything belongs to
+// `leaf.face`.
+// When the sensor is too close to the plane to tell its side, the point goes to the face that has the plane: otherwise a
+// surface seen at a shallow angle would get a back face that does not exist.
 bool belongs_to_front(const OctoNode& leaf, const Eigen::Vector3d& sensor_position)
 {
     if (leaf.face.has_plane())
-        return signed_distance_to_plane(leaf.face.fit->plane, sensor_position) >= 0.0;
+        return !sensor_is_behind(leaf.face.fit->plane, leaf.face.fit->plane_covariance, sensor_position);
     if (leaf.back_face && leaf.back_face->has_plane())
-        return signed_distance_to_plane(leaf.back_face->fit->plane, sensor_position) < 0.0;
+        return sensor_is_behind(leaf.back_face->fit->plane, leaf.back_face->fit->plane_covariance, sensor_position);
     return true;
 }
 
@@ -89,7 +104,7 @@ void split(OctoNode& node, const OctoTreeParams& params)
 
     for (const StoredPoint& point : node.face.points) {
         OctoNode& child = get_or_create_child(node, child_index(point.offset_center), params);
-        add_point(child.face, move_to_node(point, node.center_W, child.center_W));
+        add_point(child.face, move_to_node(point, node.center_W, child.center_W), child.center_W);
         child.needs_refit = true;
     }
 
@@ -98,16 +113,20 @@ void split(OctoNode& node, const OctoTreeParams& params)
 }
 
 enum class FitResult {
-    TooFewPoints, // (or the decomposition failed) wait for the next batch
+    Wait, // no plane yet, but splitting would not help: too few points, or not wider than the range noise
     IsPlane,
     NotAPlane
 };
 
 // Fits `face` from its running sums: the cost does not depend on the number of points.
-FitResult fit_face(Face& face, const Eigen::Vector3d& node_center, const PlaneFitParams& fit_params)
+FitResult fit_face(
+        Face&                  face,
+        const Eigen::Vector3d& node_center,
+        const PlaneFitParams&  fit_params,
+        double                 range_sigma_m)
 {
     if (!face.fit)
-        return FitResult::TooFewPoints;
+        return FitResult::Wait;
 
     FaceFit& fit         = *face.fit;
     fit.plane_covariance = Eigen::Matrix<double, 6, 6>::Zero();
@@ -115,12 +134,22 @@ FitResult fit_face(Face& face, const Eigen::Vector3d& node_center, const PlaneFi
     const std::optional<Plane> plane = fit_plane(fit.moments, node_center, fit_params);
     if (!plane) {
         fit.plane = Plane{};
-        return FitResult::TooFewPoints;
+        return FitResult::Wait;
     }
 
     fit.plane = *plane;
+
     if (!fit.plane.is_plane)
         return FitResult::NotAPlane;
+
+    // One LiDAR ring spread by the range noise passes the conditions of fit_plane, but it is not a surface. It does not
+    // split: the children would be narrower with the same noise. Points seen from another direction can still make it a
+    // plane.
+    const Eigen::Matrix3d mean_beam_projector = fit.sum_beam_projector / fit.moments.num_points;
+    if (!is_wider_than_range_noise(fit.plane, mean_beam_projector, range_sigma_m)) {
+        fit.plane.is_plane = false;
+        return FitResult::Wait;
+    }
 
     // Before the covariance, which depends on the sign of n. The first point decides the side: once the leaf has a
     // plane, all the points of a face were seen from the same one.
@@ -134,13 +163,13 @@ FitResult combine(FitResult a, FitResult b)
 {
     if (a == FitResult::NotAPlane || b == FitResult::NotAPlane)
         return FitResult::NotAPlane;
-    return (a == FitResult::IsPlane || b == FitResult::IsPlane) ? FitResult::IsPlane : FitResult::TooFewPoints;
+    return (a == FitResult::IsPlane || b == FitResult::IsPlane) ? FitResult::IsPlane : FitResult::Wait;
 }
 
 // `leaf.face` has just got its first plane, fitted to all the points of the leaf. If some were seen from the other
 // side, that plane is a mixture of both: its position is wrong, but its normal is good enough to tell the sides apart.
 // Moves those points to back_face and fits both faces again.
-FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
+FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params, double range_sigma_m)
 {
     const bool one_side = std::all_of(leaf.face.points.begin(), leaf.face.points.end(), [&](const StoredPoint& point) {
         return belongs_to_front(leaf, point.sensor_position.cast<double>());
@@ -152,10 +181,10 @@ FitResult separate_faces(OctoNode& leaf, const PlaneFitParams& fit_params)
     Face front;
     auto back = std::make_unique<Face>();
     for (const StoredPoint& point : leaf.face.points)
-        add_point(belongs_to_front(leaf, point.sensor_position.cast<double>()) ? front : *back, point);
+        add_point(belongs_to_front(leaf, point.sensor_position.cast<double>()) ? front : *back, point, leaf.center_W);
 
-    const FitResult front_result = fit_face(front, leaf.center_W, fit_params);
-    const FitResult back_result  = fit_face(*back, leaf.center_W, fit_params);
+    const FitResult front_result = fit_face(front, leaf.center_W, fit_params, range_sigma_m);
+    const FitResult back_result  = fit_face(*back, leaf.center_W, fit_params, range_sigma_m);
 
     if (front.has_plane() || back->has_plane()) {
         leaf.face      = std::move(front);
@@ -217,7 +246,7 @@ void insert(OctoNode& root, const MapPoint& point, const OctoTreeParams& params)
     if (face.points.size() >= params.max_points_per_node)
         return; // full: drop the point
 
-    add_point(face, to_stored_point(point, node->center_W));
+    add_point(face, to_stored_point(point, node->center_W), node->center_W);
     node->needs_refit = true;
 }
 
@@ -238,11 +267,11 @@ void refit(OctoNode& root, const OctoTreeParams& params)
     const PlaneFitParams fit_params = plane_fit_params_for_layer(params, root.layer);
     const bool           had_plane  = root.face.has_plane();
 
-    FitResult result = fit_face(root.face, root.center_W, fit_params);
+    FitResult result = fit_face(root.face, root.center_W, fit_params, params.range_sigma_m);
     if (root.back_face)
-        result = combine(result, fit_face(*root.back_face, root.center_W, fit_params));
+        result = combine(result, fit_face(*root.back_face, root.center_W, fit_params, params.range_sigma_m));
     else if (!had_plane && result == FitResult::IsPlane)
-        result = separate_faces(root, fit_params);
+        result = separate_faces(root, fit_params, params.range_sigma_m);
 
     if (result == FitResult::NotAPlane && root.layer < params.max_layer) {
         split(root, params);
@@ -252,7 +281,7 @@ void refit(OctoNode& root, const OctoTreeParams& params)
 
     // It cannot split and neither face is a plane any more: back to a single face (see OctoNode).
     if (root.back_face && !root.face.has_plane() && !root.back_face->has_plane()) {
-        for (const StoredPoint& point : root.back_face->points) add_point(root.face, point);
+        for (const StoredPoint& point : root.back_face->points) add_point(root.face, point, root.center_W);
         root.back_face.reset();
     }
 }

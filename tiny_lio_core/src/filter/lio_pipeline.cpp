@@ -52,6 +52,14 @@ double scan_end_time_sec(const lidar::PointCloud& scan)
     return scan.start_time_sec + max_offset_sec;
 }
 
+// The parameters of the map, with the range noise of the sensor model: one value, given once.
+map::OctoTreeParams map_params(const LioParams& params)
+{
+    map::OctoTreeParams map_params = params.map;
+    map_params.range_sigma_m       = params.iekf.linearization.sigmas.range_m;
+    return map_params;
+}
+
 } // namespace
 
 LioParams default_lio_params(const Eigen::Isometry3d& I_T_L, double imu_period_secs)
@@ -94,7 +102,7 @@ LioParams default_lio_params(const Eigen::Isometry3d& I_T_L, double imu_period_s
     return params;
 }
 
-LioPipeline::LioPipeline(const LioParams& params) : params_(params), L_T_I_(params.I_T_L.inverse()), map_(params.map), arena_(std::max(params.num_threads, 1)) {}
+LioPipeline::LioPipeline(const LioParams& params) : params_(params), L_T_I_(params.I_T_L.inverse()), map_(map_params(params)), arena_(std::max(params.num_threads, 1)) {}
 
 bool LioPipeline::add_imu(const state::ImuSample& sample)
 {

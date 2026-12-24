@@ -8,6 +8,7 @@
 #include "tiny_lio_core/map/plane.hpp"
 
 using tiny_lio_core::map::fit_plane;
+using tiny_lio_core::map::is_wider_than_range_noise;
 using tiny_lio_core::map::kMinPointsForPlaneFit;
 using tiny_lio_core::map::MapPoint;
 using tiny_lio_core::map::orient_towards;
@@ -390,6 +391,86 @@ TEST(FitPlaneTest, NarrowStripNeedsEnoughWidth)
     EXPECT_LT(
             normal_mismatch(wide_enough->eigenvectors.col(0), Eigen::Vector3d::UnitZ()),
             kTol); // the normal itself is fine
+}
+
+// ---------------------------------------------------------------------------------------------
+// is_wider_than_range_noise
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr double kRangeSigmaM         = 0.03; // noise along the beam, as in ntu_viral.yaml
+constexpr double kMaxNormalVarianceM2 = 0.01; // same
+constexpr int    kPointsPerPatch      = 50;
+constexpr int    kNumPatches          = 100; // random patches per leaf size
+
+// U = 1/N Σ u_i u_iᵀ, for points all seen from `sensor`.
+Eigen::Matrix3d mean_beam_projector(const std::vector<MapPoint>& points, const Eigen::Vector3d& sensor)
+{
+    Eigen::Matrix3d sum = Eigen::Matrix3d::Zero();
+    for (const MapPoint& point : points) {
+        const Eigen::Vector3d beam = (point.position - sensor).normalized();
+        sum += beam * beam.transpose();
+    }
+    return sum / static_cast<double>(points.size());
+}
+
+} // namespace
+
+// One LiDAR ring on a vertical wall (normal x) 35 m away. The noise along the beam (x) turns the line into a horizontal
+// strip, and fit_plane accepts it with a vertical normal, 90° away from the normal of the wall. It must be rejected in
+// every leaf: in the smallest one the ring is shorter than the noise, so the beam is the WIDEST direction, not the
+// middle.
+TEST(IsWiderThanRangeNoiseTest, ARingOnAFarWallIsRejectedAtEveryLeafSize)
+{
+    constexpr double      kRangeM         = 35.0;
+    constexpr double      kVerticalSigmaM = 0.005; // a ring is almost flat
+    const Eigen::Vector3d sensor          = Eigen::Vector3d::Zero();
+
+    std::mt19937                     rng(kSeed);
+    std::normal_distribution<double> along_beam(kRangeM, kRangeSigmaM);
+    std::normal_distribution<double> vertical(0.0, kVerticalSigmaM);
+
+    for (const double leaf_m : {1.0, 0.5, 0.25, 0.125, 0.0625}) {
+        SCOPED_TRACE(testing::Message() << "leaf of " << leaf_m << " m");
+        std::uniform_real_distribution<double> along_ring(-0.5 * leaf_m, 0.5 * leaf_m);
+
+        for (int patch = 0; patch < kNumPatches; ++patch) {
+            std::vector<MapPoint> points;
+            for (int i = 0; i < kPointsPerPatch; ++i)
+                points.push_back(make_point(along_beam(rng), along_ring(rng), vertical(rng)));
+
+            const std::optional<Plane> plane = fit(points, kMaxNormalVarianceM2);
+            ASSERT_TRUE(plane.has_value());
+            ASSERT_TRUE(plane->is_plane); // the fit alone does not notice
+            ASSERT_LT(normal_mismatch(plane->eigenvectors.col(0), Eigen::Vector3d::UnitZ()), 0.1);
+
+            ASSERT_FALSE(is_wider_than_range_noise(*plane, mean_beam_projector(points, sensor), kRangeSigmaM));
+        }
+    }
+}
+
+// The ground seen from 32 m above, with the same noise along the beam. The noise is along the normal, so it cannot make
+// the patch look wider: it must be accepted, even in a leaf of 0.25 m, whose width (7 cm std) is below 3 σ_r = 9 cm.
+// Smaller leaves are left out: there the noise is about as wide as the patch, or wider, and the normal is not reliable.
+TEST(IsWiderThanRangeNoiseTest, TheGroundSeenFromAboveIsAccepted)
+{
+    const Eigen::Vector3d sensor(0.0, 0.0, 32.0);
+
+    std::mt19937 rng(kSeed);
+    for (const double leaf_m : {1.0, 0.5, 0.25}) {
+        SCOPED_TRACE(testing::Message() << "leaf of " << leaf_m << " m");
+        for (int patch = 0; patch < kNumPatches; ++patch) {
+            const std::vector<MapPoint> points = make_plane_points(
+                    Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitZ(), kPointsPerPatch, leaf_m, kRangeSigmaM, rng);
+
+            const std::optional<Plane> plane = fit(points, kMaxNormalVarianceM2);
+            ASSERT_TRUE(plane.has_value());
+            ASSERT_TRUE(plane->is_plane);
+
+            ASSERT_TRUE(is_wider_than_range_noise(*plane, mean_beam_projector(points, sensor), kRangeSigmaM));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

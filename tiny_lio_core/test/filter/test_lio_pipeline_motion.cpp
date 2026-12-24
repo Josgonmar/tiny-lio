@@ -330,7 +330,9 @@ TEST_F(LioPipelineMotionTest, TheEstimateFollowsTheTrueTrajectoryOfAMovingRobot)
     constexpr double kMaxRotationErrorRad  = 2e-4;   // measured < 1e-5; the same mutants: 4e-3 .. 1.5e-2
     constexpr double kMaxVelocityErrorMps  = 5e-3;   // measured ≈ 5e-4 (the cut of a sample with the 12 rad/s vibration); mutants: 3e-2 .. 3
     constexpr double kMaxGyroBiasErrorRadS = 1e-4;   // measured ≈ 5e-7
-    constexpr double kMinMatchFraction     = 0.98;
+    // Measured ≥ 0.978, at the last scan. The narrow patches at the edge of the scene, seen at a shallow angle, are not wide
+    // enough for the range noise of the filter (is_wider_than_range_noise); without that check it is ≥ 0.99.
+    constexpr double kMinMatchFraction     = 0.97;
 
     LioPipeline lio(params_);
     run(lio, kNumScans);

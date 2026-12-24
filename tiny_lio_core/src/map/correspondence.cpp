@@ -34,7 +34,7 @@ void consider_face(
 
     // The sensor is behind this face, so its beam cannot have hit it: it hit the other side of the wall. No match is
     // better than one that is wrong by the thickness of the wall.
-    if (signed_distance_to_plane(fit.plane, point.sensor_position) < 0.0)
+    if (sensor_is_behind(fit.plane, fit.plane_covariance, point.sensor_position))
         return;
 
     // The cheap gate first: most leaves of the voxel are too far away along their own plane, and this rejects them
