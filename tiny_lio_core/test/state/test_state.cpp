@@ -93,8 +93,10 @@ TEST_F(StateTest, RotationPerturbationIsRight)
     EXPECT_TRUE(y.boxplus(dx).R.rotation().isApprox(R_expected, kTol));
 }
 
-// The vector blocks are plain addition and land in the right slot of the 18-vector.
-TEST_F(StateTest, VectorBlocksAreAdditiveAndInOrder)
+// Every block lands in the right slot of the 18-vector, and with the right convention. With δθ = 0, J_l(δθ) = I, so the
+// position and velocity errors are only rotated from the body to the world frame: p_new = p + R δρ, v_new = v + R δν.
+// Biases and gravity are plain addition.
+TEST_F(StateTest, BlocksAreInOrderWithBodyFramePositionAndVelocity)
 {
     const State y = random_state();
 
@@ -105,12 +107,33 @@ TEST_F(StateTest, VectorBlocksAreAdditiveAndInOrder)
     dx.segment<3>(State::Idx::BA) = Eigen::Vector3d(10, 11, 12);
     dx.segment<3>(State::Idx::G)  = Eigen::Vector3d(13, 14, 15);
 
-    const State z = y.boxplus(dx);
+    const State           z = y.boxplus(dx);
+    const Eigen::Matrix3d R = y.R.rotation(); // body -> world
 
     EXPECT_TRUE(z.R.isApprox(y.R, kTol)); // zero rotation block: R untouched
-    EXPECT_TRUE(z.p.isApprox(y.p + Eigen::Vector3d(1, 2, 3), kTol));
-    EXPECT_TRUE(z.v.isApprox(y.v + Eigen::Vector3d(4, 5, 6), kTol));
+    EXPECT_TRUE(z.p.isApprox(y.p + R * Eigen::Vector3d(1, 2, 3), kTol));
+    EXPECT_TRUE(z.v.isApprox(y.v + R * Eigen::Vector3d(4, 5, 6), kTol));
     EXPECT_TRUE(z.bg.isApprox(y.bg + Eigen::Vector3d(7, 8, 9), kTol));
     EXPECT_TRUE(z.ba.isApprox(y.ba + Eigen::Vector3d(10, 11, 12), kTol));
     EXPECT_TRUE(z.g.isApprox(y.g + Eigen::Vector3d(13, 14, 15), kTol));
+}
+
+// Hand-computed case for the frame of δρ and δν. The IMU has a yaw of +90°, so its x axis (forward) points along world
+// y and its y axis (left) along world −x. World +x is therefore on its RIGHT, which is body −y:
+//   p moves +1 m along world x    ->  δρ = Rᵀ (1, 0, 0) = (0, −1, 0)
+//   v grows +2 m/s along world y  ->  δν = Rᵀ (0, 2, 0) = (2, 0, 0)   (forward)
+TEST_F(StateTest, PositionAndVelocityErrorsAreInTheBodyFrame)
+{
+    State y = random_state();
+    y.R     = manif::SO3d(Eigen::Quaterniond(Eigen::AngleAxisd(EIGEN_PI / 2.0, Eigen::Vector3d::UnitZ())));
+
+    State x = y;
+    x.p += Eigen::Vector3d(1, 0, 0); // [m],   world frame
+    x.v += Eigen::Vector3d(0, 2, 0); // [m/s], world frame
+
+    State::Tangent expected            = State::Tangent::Zero(); // every other block: same value, no error
+    expected.segment<3>(State::Idx::P) = Eigen::Vector3d(0, -1, 0);
+    expected.segment<3>(State::Idx::V) = Eigen::Vector3d(2, 0, 0);
+
+    EXPECT_TRUE(x.boxminus(y).isApprox(expected, kTol));
 }
