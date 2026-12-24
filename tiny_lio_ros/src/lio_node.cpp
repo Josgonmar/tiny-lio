@@ -119,6 +119,11 @@ NodeParams declare_params(rclcpp::Node& node)
     p.imu_wait_timeout_secs = declare<double>(
             node, "sync.imu_wait_timeout_secs", 0.1, "max wait for the IMU to cover a scan in the LiDAR callback [s]");
     p.max_pending_scans = declare<int>(node, "sync.max_pending_scans", 5, "scans buffered while waiting for IMU");
+    p.lidar_time_offset_secs = declare<double>(
+            node, "sync.lidar_time_offset_secs", 0.0, "added to the LiDAR times to express them in the IMU clock [s]");
+    if (!std::isfinite(p.lidar_time_offset_secs)) {
+        throw std::invalid_argument("sync.lidar_time_offset_secs must be finite");
+    }
 
     p.publish_imu_rate_odometry = declare<bool>(node, "publish.imu_rate_odometry", true, "publish odometry/imu");
     p.publish_tf                = declare<bool>(node, "publish.tf", true, "broadcast odom -> imu");
@@ -454,6 +459,8 @@ void TinyLioNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShare
         }
         return;
     }
+    scan.start_time_sec += params_.lidar_time_offset_secs; // point times are relative to it: this shifts them all
+
     const double duration_secs = scan_end_time_sec(scan) - scan.start_time_sec;
     if (duration_secs > kMaxScanDurationSecs) {
         RCLCPP_WARN_THROTTLE(

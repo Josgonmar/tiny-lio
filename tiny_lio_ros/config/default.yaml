@@ -18,6 +18,8 @@
       sync:
         imu_wait_timeout_secs: 0.1   # [s] max wait, in the LiDAR callback, for the IMU to reach the end of a scan
         max_pending_scans: 5         # scans buffered while the IMU is late; beyond this the oldest one is dropped
+        lidar_time_offset_secs: 0.0  # [s] added to the LiDAR times: t_imu = t_lidar + this. If the driver stamps the END of
+                                    #     the scan but the point times count from its start: -(scan duration), e.g. -0.1
 
       preprocess:
         min_range_m: 1.5             # [m] blind distance, applied BEFORE deskewing

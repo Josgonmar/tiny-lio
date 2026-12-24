@@ -37,6 +37,7 @@ struct NodeParams
     double imu_history_secs      = 1.0; // IMU kept to replay the IMU-rate prediction after each update [s]
     double imu_wait_timeout_secs = 0.1; // max wait, in the LiDAR callback, for the IMU to reach the end of a scan [s]
     int    max_pending_scans     = 5;   // scans waiting for IMU; older ones are dropped beyond this
+    double lidar_time_offset_secs = 0.0; // added to the LiDAR times to express them in the IMU clock [s]
 
     bool publish_imu_rate_odometry = true;
     bool publish_tf                = true;

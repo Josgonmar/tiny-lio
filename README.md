@@ -105,15 +105,25 @@ Both odometries describe the IMU:
 | [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.006 m | 0.013 m | 5.2 / 9.2 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
 | MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.011 m | 8.3 / 14.0 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
 | MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.015 m | 0.027 m | 10.1 / 16.4 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
+| [NTU VIRAL](https://ntu-aris.github.io/ntu_viral_dataset/) (real, hexacopter) | `spms_01` | Ouster OS1-16 (horizontal one, 10 Hz) + VectorNav VN-100 (~389 Hz) | 418 s / 580 m | 0.089 m | 0.269 m | 12.8 / 22.6 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `spms_02` | same | 365 s / 750 m | 0.073 m | 0.206 m | 5.7 / 15.8 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `eee_03` | same | 180 s / 135 m | 0.074 m | 0.356 m | 13.6 / 19.1 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `nya_03` (indoor) | same | 409 s / 320 m | 0.025 m | 0.081 m | 10.5 / 13.8 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
 
 How these numbers are obtained:
 - **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).
   The estimate (IMU poses from `odometry`) is moved to the ground-truth frame with the static extrinsic, and matched
   to the ground truth by timestamp.
+- **NTU VIRAL**: the ground truth is the position of a prism tracked by a Leica station, so the estimate is moved to the
+  prism (0.4 m from the IMU) and the ground truth is interpolated at each scan. The ground truth
+  does not cover the whole recording (e.g. the station loses the prism at times): the ATE is computed on the scans that
+  have it (`spms_01` 78 %, `spms_02` 72 %, `eee_03` 83 %, `nya_03` 96 %), and the path length is the one of the estimate.
+  The noise was tuned on `spms_01`; the other sequences use the same file without changes.
 - **Time per scan** is the wall time of one `LioPipeline::process_scan` call: preprocessing, propagation, deskew,
   IEKF update and map insertion. It was measured during a real-time (1×) bag replay on an AMD Ryzen 7 7745HX
   (Release build, `num_threads: 4`).
-- Each dataset has its own config file, with the best configuration for each case. They do NOT hold the same values.
+- Each MVSim sequence has its own config file, with the best configuration for each case. They do NOT hold the same values.
+  All the NTU VIRAL sequences share one.
 
 ## Status and limitations
 - The map never shrinks: VoxelMap has no point removal.
@@ -158,5 +168,18 @@ I'm using [Bonxai](https://github.com/facontidavide/Bonxai) for the visualizatio
   eprint        = {2611.35334},
   archivePrefix = {arXiv},
   primaryClass  = {cs.RO}
+}
+```
+
+```bibtex
+@article{nguyen2022ntu,
+  title = {NTU VIRAL: A Visual-Inertial-Ranging-Lidar Dataset, From an Aerial Vehicle Viewpoint},
+  author = {Nguyen, Thien-Minh and Yuan, Shenghai and Cao, Muqing and Lyu, Yang and Nguyen, Thien Hoang and Xie, Lihua},
+  journal = {The International Journal of Robotics Research},
+  volume = {41},
+  number = {3},
+  pages = {270--280},
+  year = {2022},
+  doi = {10.1177/02783649211052312}
 }
 ```

@@ -1,0 +1,105 @@
+#   NTU VIRAL dataset (https://ntu-aris.github.io/ntu_viral_dataset), tuned on spms_01 and checked,
+#   without changes, on spms_02, eee_03 and nya_03 (indoor).
+#   Hexacopter with 2x Ouster OS1-16 (10 Hz, ~15k valid points/scan) and a VectorNav VN-100 IMU (~389 Hz, m/s^2).
+#   This config uses the HORIZONTAL LiDAR (os1_cloud_node1). The IMU is mounted upside down (z down): the static
+#   initialization handles it. The drone is STILL for the first ~20 s of IMU data at least.
+#   The LiDAR stamps of eee_03 and nya_03 jitter by ~45 ms (the authors' utils/restamp.py corrects them): the filter
+#   tolerates it, the ATE changes by less than 1 cm.
+#   Ground truth: /leica/pose/relative, position of a PRISM and not of the IMU. Before computing the ATE:
+#     p_prism = p_imu + R_imu * [-0.293656, -0.012288, -0.273095]
+#
+#   ros2 launch tiny_lio_ros tiny_lio.launch.py config:=$(ros2 pkg prefix tiny_lio_ros)/share/tiny_lio_ros/config/ntu_viral.yaml
+#   ros2 bag play <bag> --clock --topics /imu/imu /os1_cloud_node1/points /leica/pose/relative
+/**:
+  tiny_lio_node:
+    ros__parameters:
+      num_threads: 4                 # plane search and map refit; changes the speed only, never the result. 1: serial
+
+      topics:
+        imu: "/imu/imu"              # VN-100. Not the Ousters' own IMUs (/os1_cloud_node*/imu, 100 Hz)
+        lidar: "/os1_cloud_node1/points"  # Ouster layout: "t" is uint32 ns
+      frames:
+        odom: "odom"
+        imu: "imu_link"              # the bag has no /tf: no name conflict
+
+      imu:
+        accel_scale: 1.0             # |accel| at rest = 9.57: m/s^2, with ~0.2 m/s^2 of bias
+        history_secs: 1.0
+
+      sync:
+        imu_wait_timeout_secs: 0.1
+        max_pending_scans: 5
+        lidar_time_offset_secs: -0.1 # ESSENTIAL: the clouds are stamped at the END of the scan, but "t" counts from its
+                                    # start. With 0 the filter DIVERGES in spms_01. The authors' FAST-LIO config has the
+                                    # same -0.1, and the Leica ground truth confirms it (best match at -0.10 s)
+
+      preprocess:
+        min_range_m: 1.0             # ~10 returns per scan from the drone itself, all below 1 m
+        max_range_m: 120.0           # 99 % of the returns are below ~100 m
+        keep_every_n: 1              # only 16 beams: keep every point
+        voxel_size_m: 0.5            # = map.voxel_size_m / 2
+
+      extrinsic:                     # T_Body2Lidar of the dataset's lidar_horz.yaml (body = VN-100)
+        I_t_L: [-0.050, 0.0, 0.055]  # [m]
+        I_R_L: [1.0, 0.0, 0.0,
+                0.0, 1.0, 0.0,
+                0.0, 0.0, 1.0]
+
+      sensor:                        # assumed, typical of an OS1: not calibrated
+        range_sigma_m: 0.03          # [m]
+        bearing_sigma_deg: 0.1       # [deg]
+
+      noise:                         # Densities (two-sided PSD), the last two measured in spms_01:
+                                    #                      gyro [(rad/s)^2 s]   accel [(m/s^2)^2 s]
+                                    #   VN-100 datasheet   3.7e-9               1.9e-6   (0.0035 deg/s/rtHz, 0.14 mg/rtHz)
+                                    #   imu_v100.yaml      3.5e-8               3.4e-6   (dataset file: (std per sample)^2 / 389 Hz)
+                                    #   still, 30-100 Hz   1.4e-9 to 4.2e-9     1.1e-6 to 3.8e-6   (agrees)
+                                    #   flight, > 10 Hz    0.1e-6 to 1.3e-6     4e-4 to 1.7e-3   (vibration of the rotors)
+                                    # The first two are far too optimistic in flight. gyro: flight value x ~10 of margin.
+                                    # accel: BELOW the flight value on purpose. With 1e-3 the filter can miss the take-off
+                                    # (16 beams near the ground barely constrain z) and the height stays wrong by metres.
+        gyro_density: 1.0e-5         # [(rad/s)^2 s]
+        accel_density: 1.0e-4        # [(m/s^2)^2 s]
+                                     # Bias random walks: chosen, not measured (that needs hours of static data)
+        gyro_bias_density: 1.0e-8    # [(rad/s)^2 / s]  -> 1e-3 rad/s std after 100 s
+        accel_bias_density: 1.0e-5   # [(m/s^2)^2 / s]  -> 0.03 m/s^2 std after 100 s
+
+      iekf:
+        max_iterations: 4
+        rotation_tolerance_rad: 0.001
+        position_tolerance_m: 0.001
+        distance_gate_sigmas: 3.0
+        patch_gate_sigmas: 3.0
+
+      init:                          # the window ends with the first processed scan
+        window_secs: 0.5
+        min_samples: 10
+        gravity_m_s2: 9.78           # Singapore. Measured 9.57 at rest
+        gravity_tolerance_m_s2: 1.0
+                                    # P_0: initial variances of the state, all > 0
+        rotation_variance_rad2: 1.0e-6      # [rad^2]     small: the first pose defines the odom frame
+        position_variance_m2: 1.0e-6        # [m^2]
+        velocity_variance_m2_s2: 1.0        # [(m/s)^2]
+        gyro_bias_variance_rad2_s2: 1.0e-4  # [(rad/s)^2]
+        accel_bias_variance_m2_s4: 1.0e-3   # [(m/s^2)^2]
+        gravity_variance_m2_s4: 1.0e-5      # [(m/s^2)^2]
+
+      map:
+        voxel_size_m: 1.0            # outdoor, median range ~25 m
+        max_layer: 4                 # smallest leaf = voxel_size_m / 2^4
+        max_normal_variance_m2: 0.01
+        in_plane_fraction: 0.1
+        max_points_per_node: 100
+
+      publish:
+        imu_rate_odometry: true
+        tf: true
+        tf_at_imu_rate: true
+        registered_cloud: true
+        map: true                   # accumulated map, for visualization (see default.yaml)
+        map_rate_hz: 1.0
+        map_voxel_size_m: 0.2
+        map_save_dir: ""            # saved here as PCD when the node stops, "": not saved
+
+      dashboard:                     # terminal dashboard, enabled with the launch argument dashboard:=true
+        rate_hz: 3.0                 # [Hz] redraws per second
