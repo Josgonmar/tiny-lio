@@ -348,14 +348,27 @@ TEST_F(IekfUpdateTest, InformationIsSymmetricPositiveDefiniteAndPoseIsWellConstr
 
 namespace {
 
-// Right Jacobian of SO(3) from its closed form, written independently of manif:
-//   J_r(θ) = I − (1 − cos|θ|)/|θ|² [θ]× + (|θ| − sin|θ|)/|θ|³ [θ]×²
-Eigen::Matrix3d right_jacobian_closed_form(const Eigen::Vector3d& theta)
+// Right Jacobian of SE_2(3) (9×9, order δp, δθ, δv) from its series, written independently of manif:
+//   J_r(ξ) = Σ_k (−ad(ξ))ᵏ / (k+1)!,     ad(ξ) = [[θ]× [ρ]× 0; 0 [θ]× 0; 0 [ν]× [θ]×]
+Eigen::Matrix<double, 9, 9> right_jacobian_from_series(const Eigen::Matrix<double, 9, 1>& xi)
 {
-    const double          angle = theta.norm();
-    const Eigen::Matrix3d W     = manif::skew(theta);
-    return Eigen::Matrix3d::Identity() - (1.0 - std::cos(angle)) / (angle * angle) * W
-           + (angle - std::sin(angle)) / (angle * angle * angle) * W * W;
+    using Mat9 = Eigen::Matrix<double, 9, 9>;
+    constexpr int kTerms = 20; // far below rounding for the small steps of these tests
+
+    Mat9 ad = Mat9::Zero();
+    for (const int block : {Idx::P, Idx::R, Idx::V}) {
+        ad.block<3, 3>(block, block) = manif::skew(xi.segment<3>(Idx::R));
+    }
+    ad.block<3, 3>(Idx::P, Idx::R) = manif::skew(xi.segment<3>(Idx::P));
+    ad.block<3, 3>(Idx::V, Idx::R) = manif::skew(xi.segment<3>(Idx::V));
+
+    Mat9 term = Mat9::Identity(); // (−ad)ᵏ / (k+1)!
+    Mat9 sum  = term;
+    for (int k = 1; k < kTerms; ++k) {
+        term = (term * -ad / (k + 1.0)).eval();
+        sum += term;
+    }
+    return sum;
 }
 
 } // namespace
@@ -382,8 +395,11 @@ TEST_F(IekfUpdateTest, CovarianceIsSymmetricPositiveDefiniteAndSmallerThanThePri
 
     // And the pose really did gain a lot: the 1 cm scan against a 20 cm prior.
     EXPECT_LT(result.covariance(Idx::P, Idx::P), 1e-2 * P(Idx::P, Idx::P));
-    // Blocks the LiDAR cannot see are untouched.
-    EXPECT_NEAR(result.covariance(Idx::V, Idx::V), P(Idx::V, Idx::V), 1e-12);
+    // Blocks the LiDAR cannot see gain nothing. The biases are untouched. The velocity error is written in the body axes, and the
+    // update turned them by θ (here ≈ kOffsetTheta), so its covariance becomes σ² J_r(θ) J_r(θ)ᵀ: a second-order change, the
+    // factor 1 − (θ_y² + θ_z²)/12 on the first component.
+    const double turned = 1.0 - (std::pow(kOffsetTheta.y(), 2) + std::pow(kOffsetTheta.z(), 2)) / 12.0;
+    EXPECT_NEAR(result.covariance(Idx::V, Idx::V), turned * P(Idx::V, Idx::V), 1e-8 * P(Idx::V, Idx::V));
     EXPECT_NEAR(result.covariance(Idx::BG, Idx::BG), P(Idx::BG, Idx::BG), 1e-15);
 }
 
@@ -402,8 +418,8 @@ TEST_F(IekfUpdateTest, WithoutAnUpdateTheCovarianceIsThePrior)
     EXPECT_TRUE(run(x_prior, singular).covariance.isApprox(singular, 0.0));
 }
 
-// The covariance is T A⁻¹ Tᵀ with T = blkdiag(J_r(s_θ), I): checked after ONE step with a rotation step big enough for T to
-// differ from the identity by ~5e-3, and an independent closed form of J_r (rjacinv or the identity would not pass).
+// The covariance is T A⁻¹ Tᵀ with T = blkdiag(J_r(s_X), I₉): checked after ONE step big enough for T to differ from the identity by
+// ~5e-3, and an independent series of the SE_2(3) J_r (rjacinv or the identity would not pass).
 TEST_F(IekfUpdateTest, CovarianceIsTheInformationInverseTransportedByTheRightJacobian)
 {
     const State      x_prior = displaced(Eigen::Vector3d(0.006, -0.008, 0.004), Eigen::Vector3d(0.01, -0.01, 0.01));
@@ -428,7 +444,7 @@ TEST_F(IekfUpdateTest, CovarianceIsTheInformationInverseTransportedByTheRightJac
     ASSERT_GT(step_rotation.norm(), 5e-3); // premise: a rotation step big enough for T to matter
 
     State::Cov T = State::Cov::Identity();
-    T.block<3, 3>(Idx::R, Idx::R) = right_jacobian_closed_form(step_rotation);
+    T.block<9, 9>(Idx::P, Idx::P) = right_jacobian_from_series(step.step.head<9>());
     const State::Cov A_inverse    = result.information.inverse();
     const State::Cov expected     = T * A_inverse * T.transpose();
 

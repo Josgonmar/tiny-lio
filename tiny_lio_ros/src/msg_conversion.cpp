@@ -65,18 +65,19 @@ tiny_lio_core::state::ImuSample from_ros_imu(const sensor_msgs::msg::Imu& msg, d
 
 RosJacobian pose_jacobian_ros(const State& state)
 {
-    RosJacobian J                   = RosJacobian::Zero();
-    J.block<3, 3>(0, State::Idx::P) = Eigen::Matrix3d::Identity();
-    J.block<3, 3>(3, State::Idx::R) = state.R.rotation();
+    const Eigen::Matrix3d R         = state.R.rotation(); // body -> world
+    RosJacobian           J         = RosJacobian::Zero();
+    J.block<3, 3>(0, State::Idx::P) = R;
+    J.block<3, 3>(3, State::Idx::R) = R;
     return J;
 }
 
 RosJacobian twist_jacobian_ros(const State& state)
 {
-    const Eigen::Matrix3d R_t        = state.R.rotation().transpose();
+    const Eigen::Vector3d v_imu      = state.R.rotation().transpose() * state.v;
     RosJacobian           J          = RosJacobian::Zero();
-    J.block<3, 3>(0, State::Idx::R)  = skew(R_t * state.v);
-    J.block<3, 3>(0, State::Idx::V)  = R_t;
+    J.block<3, 3>(0, State::Idx::R)  = skew(v_imu);
+    J.block<3, 3>(0, State::Idx::V)  = Eigen::Matrix3d::Identity();
     J.block<3, 3>(3, State::Idx::BG) = -Eigen::Matrix3d::Identity();
     return J;
 }

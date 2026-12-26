@@ -106,6 +106,8 @@ TEST(OdometryTest, FieldsAndCovariances)
     State::Cov  P = State::Cov::Identity() * 1e-3;
     P(State::Idx::R, State::Idx::P) = 2e-4; // a rotation-position correlation
     P(State::Idx::P, State::Idx::R) = 2e-4;
+    P(State::Idx::P, State::Idx::P) = 9e-3; // more uncertain along the body x axis: the frame of δp matters
+    P(State::Idx::V, State::Idx::V) = 4e-3;
     const Eigen::Vector3d omega = kGyroMeasured - x.bg;
 
     const nav_msgs::msg::Odometry odom = make_odometry(x, P, omega, 7.5, "odom", "imu_link");
@@ -128,8 +130,11 @@ TEST(OdometryTest, FieldsAndCovariances)
     const Eigen::Map<const Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> published(odom.pose.covariance.data());
     EXPECT_LT((published - expected).norm(), 1e-15);
     EXPECT_LT((published - published.transpose()).norm(), 1e-18);
-    // Position comes FIRST in nav_msgs: its block is P's position block (δp_W = δp).
-    EXPECT_DOUBLE_EQ(published(0, 0), P(State::Idx::P, State::Idx::P));
+    // Position comes FIRST in nav_msgs, along the WORLD axes: P's position block (body axes) rotated, R P_pp Rᵀ.
+    const Eigen::Matrix3d R                 = x.R.rotation();
+    const Eigen::Matrix3d expected_position = R * P.block<3, 3>(State::Idx::P, State::Idx::P) * R.transpose();
+    const Eigen::Matrix3d position_cov      = published.topLeftCorner<3, 3>();
+    EXPECT_LT((position_cov - expected_position).norm(), 1e-15);
 
     const Eigen::Map<const Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> twist_cov(odom.twist.covariance.data());
     EXPECT_DOUBLE_EQ(twist_cov(5, 5), P(State::Idx::BG + 2, State::Idx::BG + 2)); // ω_I = ω_m − b_g

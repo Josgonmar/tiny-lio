@@ -264,6 +264,10 @@ std::string Dashboard::render(double wall_sec) const
         const double                      roll        = std::atan2(R(2, 1), R(2, 2));
         const double                      pitch       = -std::asin(std::clamp(R(2, 0), -1.0, 1.0));
         const double                      yaw         = std::atan2(R(1, 0), R(0, 0));
+        // σ of p along the WORLD axes: the filter's δp is in the IMU frame. The same Jacobian as the published pose.
+        const RosJacobian                 J_pose      = pose_jacobian_ros(x);
+        const Eigen::Matrix<double, 6, 6> P_pose      = J_pose * d.covariance * J_pose.transpose();
+        const Eigen::Vector3d             sigma_p     = P_pose.diagonal().head<3>().cwiseMax(0.0).cwiseSqrt();
         // σ of v_I = Rᵀ v includes the uncertainty of R: the same Jacobian as the published twist.
         const RosJacobian                 J           = twist_jacobian_ros(x);
         const Eigen::Matrix<double, 6, 6> P_twist     = J * d.covariance * J.transpose();
@@ -281,7 +285,7 @@ std::string Dashboard::render(double wall_sec) const
              "z",
              "std dev (x y z)",
              kReset);
-        vector_row(out, "position    W", "[m]", x.p, sigmas(d.covariance, State::Idx::P));
+        vector_row(out, "position    W", "[m]", x.p, sigma_p);
         vector_row(out, "velocity    I", "[m/s]", v_imu, sigma_v_imu);
         line(out, " %-14s %-7s %+9.4f", "speed", "[m/s]", x.v.norm());
         line(out,

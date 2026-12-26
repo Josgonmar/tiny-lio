@@ -46,13 +46,24 @@ State iterate_away_from(const State& x_prior, double angle_rad, std::mt19937& rn
     std::uniform_real_distribution<double> uniform(-1.0, 1.0);
 
     State::Tangent delta;
-    delta.setZero();
-    const Eigen::Vector3d axis(normal(rng), normal(rng), normal(rng));
-    delta.segment<3>(Idx::R) = axis.normalized() * angle_rad;
-    for (int i = Idx::P; i < State::DOF; ++i) {
+    for (int i = 0; i < State::DOF; ++i) {
         delta(i) = 0.1 * uniform(rng);
     }
+    const Eigen::Vector3d axis(normal(rng), normal(rng), normal(rng));
+    delta.segment<3>(Idx::R) = axis.normalized() * angle_rad; // after the loop: it overwrites the random rotation
     return x_prior.boxplus(delta);
+}
+
+// ad(ξ) of SE_2(3) (9×9) in the order (δp, δθ, δv), written by hand: ad(ξ) = [[θ]× [ρ]× 0; 0 [θ]× 0; 0 [ν]× [θ]×].
+Eigen::Matrix<double, 9, 9> small_adjoint(const State::Tangent& delta)
+{
+    Eigen::Matrix<double, 9, 9> ad = Eigen::Matrix<double, 9, 9>::Zero();
+    for (const int block : {Idx::P, Idx::R, Idx::V}) {
+        ad.block<3, 3>(block, block) = skew(delta.segment<3>(Idx::R));
+    }
+    ad.block<3, 3>(Idx::P, Idx::R) = skew(delta.segment<3>(Idx::P));
+    ad.block<3, 3>(Idx::V, Idx::R) = skew(delta.segment<3>(Idx::V));
+    return ad;
 }
 
 } // namespace
@@ -87,8 +98,10 @@ TEST(PriorJacobianTest, RotationBlockHandComputedForAQuarterTurnAboutZ)
     EXPECT_TRUE(J_rotation.isApprox(expected, kTol));
 }
 
-// J = blkdiag(J_r⁻¹, I₁₅): the rotation block does not mix with the other blocks, and the other blocks are the identity.
-TEST(PriorJacobianTest, IsBlockDiagonalWithIdentityForTheVectorBlocks)
+// The structure of J, block by block. Extended pose: J_r(θ)⁻¹ on the three diagonal blocks, and a coupling with the rotation
+// step in the position and velocity rows (a step that only rotates changes δp and δv). Everything else is zero: rotation does
+// not depend on the other steps, position and velocity do not mix, and the biases and gravity are the identity.
+TEST(PriorJacobianTest, HasTheBlockStructureOfTheExtendedPose)
 {
     std::mt19937 rng(kSeed);
     for (const double angle_rad : kAngles) {
@@ -96,13 +109,27 @@ TEST(PriorJacobianTest, IsBlockDiagonalWithIdentityForTheVectorBlocks)
         const State x_k     = iterate_away_from(x_prior, angle_rad, rng);
 
         const State::Cov J = prior_jacobian(x_k.boxminus(x_prior));
+        const auto       block = [&J](int row, int col) -> Eigen::Matrix3d { return J.block<3, 3>(row, col); };
 
-        const Eigen::MatrixXd rotation_to_others = J.block(Idx::R, Idx::P, 3, State::DOF - Idx::P);
-        const Eigen::MatrixXd others_to_rotation = J.block(Idx::P, Idx::R, State::DOF - Idx::P, 3);
-        const Eigen::MatrixXd others             = J.block(Idx::P, Idx::P, State::DOF - Idx::P, State::DOF - Idx::P);
-        EXPECT_TRUE(rotation_to_others.isZero(0.0)) << "angle = " << angle_rad;
-        EXPECT_TRUE(others_to_rotation.isZero(0.0)) << "angle = " << angle_rad;
-        EXPECT_TRUE(others.isApprox(Eigen::MatrixXd::Identity(State::DOF - Idx::P, State::DOF - Idx::P), kTol));
+        EXPECT_TRUE(block(Idx::P, Idx::P).isApprox(block(Idx::R, Idx::R), kTol)) << "angle = " << angle_rad;
+        EXPECT_TRUE(block(Idx::V, Idx::V).isApprox(block(Idx::R, Idx::R), kTol)) << "angle = " << angle_rad;
+
+        EXPECT_GT(block(Idx::P, Idx::R).norm(), 1e-3) << "angle = " << angle_rad; // the coupling is there
+        EXPECT_GT(block(Idx::V, Idx::R).norm(), 1e-3) << "angle = " << angle_rad;
+
+        EXPECT_TRUE(block(Idx::R, Idx::P).isZero(0.0)) << "angle = " << angle_rad;
+        EXPECT_TRUE(block(Idx::R, Idx::V).isZero(0.0)) << "angle = " << angle_rad;
+        EXPECT_TRUE(block(Idx::P, Idx::V).isZero(0.0)) << "angle = " << angle_rad;
+        EXPECT_TRUE(block(Idx::V, Idx::P).isZero(0.0)) << "angle = " << angle_rad;
+
+        constexpr int kPoseDof   = Idx::BG;               // the extended pose: entries 0..8
+        constexpr int kVectorDof = State::DOF - kPoseDof; // b_g, b_a, g
+        const Eigen::MatrixXd pose_to_vectors = J.topRightCorner(kPoseDof, kVectorDof);
+        const Eigen::MatrixXd vectors_to_pose = J.bottomLeftCorner(kVectorDof, kPoseDof);
+        const Eigen::MatrixXd vectors         = J.bottomRightCorner(kVectorDof, kVectorDof);
+        EXPECT_TRUE(pose_to_vectors.isZero(0.0)) << "angle = " << angle_rad;
+        EXPECT_TRUE(vectors_to_pose.isZero(0.0)) << "angle = " << angle_rad;
+        EXPECT_TRUE(vectors.isApprox(Eigen::MatrixXd::Identity(kVectorDof, kVectorDof), kTol));
     }
 }
 
@@ -132,37 +159,39 @@ TEST(PriorJacobianTest, MatchesFiniteDifferencesOfThePriorResidual)
     }
 }
 
-// For a small rotation error J_r⁻¹ ≈ I + ½ [θ]× (error O(θ²)).
-TEST(PriorJacobianTest, RotationBlockIsCloseToIdentityPlusHalfSkewForSmallAngles)
+// For a small error, J_r(ξ)⁻¹ ≈ I + ½ ad(ξ) (the neglected term is ad²/12), with ad(ξ) written by hand: it checks the sign and
+// the place of the coupling blocks independently of manif.
+TEST(PriorJacobianTest, ExtendedPoseBlockIsCloseToIdentityPlusHalfAdjointForSmallErrors)
 {
-    constexpr double kSmallAngleRad = 1e-3;
-    constexpr double kSecondOrderTol = 1e-6; // the neglected term is ~θ²/12 ≈ 1e-7
+    constexpr double kSmallError     = 1e-3; // [rad, m, m/s]
+    constexpr double kSecondOrderTol = 1e-6;
 
-    const Eigen::Vector3d theta(0.4, -0.3, 0.8);
-    State::Tangent        delta_k = State::Tangent::Zero();
-    delta_k.segment<3>(Idx::R)    = theta.normalized() * kSmallAngleRad;
+    State::Tangent delta_k = State::Tangent::Zero();
+    delta_k.segment<3>(Idx::P) = Eigen::Vector3d(-0.6, 0.2, 0.7).normalized() * kSmallError;
+    delta_k.segment<3>(Idx::R) = Eigen::Vector3d(0.4, -0.3, 0.8).normalized() * kSmallError;
+    delta_k.segment<3>(Idx::V) = Eigen::Vector3d(0.1, 0.9, -0.5).normalized() * kSmallError;
 
-    const State::Cov      J          = prior_jacobian(delta_k);
-    const Eigen::Matrix3d J_rotation = J.block<3, 3>(Idx::R, Idx::R);
-    const Eigen::Matrix3d approx     = Eigen::Matrix3d::Identity() + 0.5 * skew(delta_k.segment<3>(Idx::R));
+    using Mat9 = Eigen::Matrix<double, 9, 9>;
+    const Mat9 J_pose = prior_jacobian(delta_k).block<9, 9>(Idx::P, Idx::P);
+    const Mat9 approx = Mat9::Identity() + 0.5 * small_adjoint(delta_k);
 
-    EXPECT_LT((J_rotation - approx).cwiseAbs().maxCoeff(), kSecondOrderTol);
-    // ... and the half-skew term is really there (not just the identity).
-    EXPECT_GT((J_rotation - Eigen::Matrix3d::Identity()).cwiseAbs().maxCoeff(), 0.1 * kSmallAngleRad);
+    EXPECT_LT((J_pose - approx).cwiseAbs().maxCoeff(), kSecondOrderTol);
+    // ... and the half-adjoint term is really there (not just the identity).
+    EXPECT_GT((J_pose - Mat9::Identity()).cwiseAbs().maxCoeff(), 0.1 * kSmallError);
 }
 
-// Only the rotation block of δ_k enters J: the position, velocity, bias and gravity errors do not.
-TEST(PriorJacobianTest, OnlyTheRotationBlockOfDeltaMatters)
+// Only the extended-pose block of δ_k enters J: the bias and gravity errors do not (they are additive).
+TEST(PriorJacobianTest, BiasAndGravityErrorsDoNotMatter)
 {
-    State::Tangent only_rotation = State::Tangent::Zero();
-    only_rotation.segment<3>(Idx::R) = Eigen::Vector3d(0.3, -0.2, 0.5);
+    State::Tangent only_pose = State::Tangent::Zero();
+    only_pose.head<9>() << 0.4, 0.1, -0.2, 0.3, -0.2, 0.5, -0.1, 0.6, 0.2;
 
-    State::Tangent with_others = only_rotation;
-    for (int i = Idx::P; i < State::DOF; ++i) {
+    State::Tangent with_others = only_pose;
+    for (int i = Idx::BG; i < State::DOF; ++i) {
         with_others(i) = 1.0 + 0.1 * i;
     }
 
-    EXPECT_TRUE(prior_jacobian(with_others).isApprox(prior_jacobian(only_rotation), kTol));
+    EXPECT_TRUE(prior_jacobian(with_others).isApprox(prior_jacobian(only_pose), kTol));
 }
 
 // J_r⁻¹ is NOT symmetric: a rotation vector and its opposite give transposed blocks, J_r⁻¹(−θ) = J_r⁻¹(θ)ᵀ.

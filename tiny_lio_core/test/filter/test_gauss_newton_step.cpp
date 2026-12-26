@@ -136,34 +136,59 @@ TEST(GaussNewtonStepTest, FromThePriorItIsTheDenseKalmanUpdate)
     EXPECT_LT((result.step - expected).cwiseAbs().maxCoeff(), kRelTol * expected.cwiseAbs().maxCoeff());
 }
 
-// In a linear problem the result must not depend on the iterate: from ANY x_k (z and H recomputed at x_k), the new
-// iterate x_k ⊞ s is the same posterior, x_prior ⊞ K z_prior. This is what the term Jᵀ P⁻¹ δ_k is for: without it
-// the step would only see the measurements and land somewhere else.
-TEST(GaussNewtonStepTest, InALinearProblemTheIterateDoesNotMatter)
+// The posterior must not depend on where the iterations start: from ANY x_k, repeating the step (z and H recomputed at each
+// iterate) converges to the same state, the minimum of the cost. This is what the term Jᵀ P⁻¹ δ_k is for: without it the
+// prior would be forgotten and each start would land somewhere else.
+//
+// (With the additive position error of SO(3) × R³ this problem was exactly linear and ONE step was enough. In SE_2(3) δp and
+// δθ are coupled, p_new = p + R J_l(δθ) δp, so it takes a few iterations.)
+TEST(GaussNewtonStepTest, TheConvergedPosteriorDoesNotDependOnTheStartingIterate)
 {
-    std::mt19937     rng(kSeed);
-    const State      x_prior = random_state(rng);
-    const State::Cov P       = random_covariance(rng);
-    const auto       planes  = random_position_planes(kManyMatches, rng);
+    constexpr int    kIterations    = 20;
+    constexpr double kConvergedStep = 1e-10;
+    constexpr double kPriorSigma    = 0.1;  // of every component of the prior, in its own unit
+    constexpr double kPlaneNoiseM   = 0.02; // distance from the true position to the planes
 
-    const State::Tangent kalman    = dense_kalman_correction(planes, x_prior, P);
-    const State          posterior = x_prior.boxplus(kalman);
+    std::mt19937                     rng(kSeed);
+    std::normal_distribution<double> normal(0.0, 1.0);
+    const State                      x_prior = random_state(rng);
 
-    // Iterates displaced in the vector blocks only (no rotation error, so the model stays exactly linear and J = I).
+    // Dense prior with σ ≈ kPriorSigma: all the blocks are correlated, so the position measured also corrects the rest.
+    State::Cov P = random_covariance(rng);
+    P *= kPriorSigma * kPriorSigma / P.diagonal().mean();
+    const State::Cov P_inverse = P.inverse();
+
+    // Planes that pass close to a true position ~10 cm away from the prior (a consistent problem, like a real scan).
+    const Eigen::Vector3d p_true =
+            x_prior.p + kPriorSigma * Eigen::Vector3d(normal(rng), normal(rng), normal(rng));
+    std::vector<PositionPlane> planes = random_position_planes(kManyMatches, rng);
+    for (PositionPlane& plane : planes) {
+        plane.center = p_true + kPlaneNoiseM * normal(rng) * plane.normal;
+    }
+
+    const auto converge_from = [&](State x_k) {
+        double last_step = 0.0;
+        for (int k = 0; k < kIterations; ++k) {
+            const GaussNewtonStep result = gauss_newton_step(x_prior, P_inverse, x_k, accumulate_at(planes, x_k));
+            EXPECT_TRUE(result.ok);
+            x_k       = x_k.boxplus(result.step);
+            last_step = result.step.cwiseAbs().maxCoeff();
+        }
+        EXPECT_LT(last_step, kConvergedStep); // premise: it did converge
+        return x_k;
+    };
+
+    const State posterior = converge_from(x_prior);
+    EXPECT_GT(posterior.boxminus(x_prior).cwiseAbs().maxCoeff(), 1e-2); // premise: the measurements moved the state
+
     std::uniform_real_distribution<double> uniform(-1.0, 1.0);
     for (int trial = 0; trial < 10; ++trial) {
-        State::Tangent displacement = State::Tangent::Zero();
-        for (int i = Idx::P; i < State::DOF; ++i) {
-            displacement(i) = 0.3 * uniform(rng);
+        State::Tangent displacement;
+        for (int i = 0; i < State::DOF; ++i) {
+            displacement(i) = 0.3 * uniform(rng); // every block, rotation included
         }
-        const State x_k = x_prior.boxplus(displacement);
-
-        const GaussNewtonStep result =
-                gauss_newton_step(x_prior, P.inverse(), x_k, accumulate_at(planes, x_k));
-        ASSERT_TRUE(result.ok);
-
-        const State::Tangent error = x_k.boxplus(result.step).boxminus(posterior);
-        EXPECT_LT(error.cwiseAbs().maxCoeff(), 1e-8) << "trial " << trial;
+        const State other = converge_from(x_prior.boxplus(displacement));
+        EXPECT_LT(other.boxminus(posterior).cwiseAbs().maxCoeff(), 1e-8) << "trial " << trial;
     }
 }
 
@@ -195,7 +220,7 @@ TEST(GaussNewtonStepTest, WithoutMeasurementsTheStepReturnsToThePrior)
     }
 }
 
-// With a rotation error and measurements, J changes the answer. (A prior-only test cannot see J: J_r⁻¹(θ) θ = θ, so
+// With a rotation error and measurements, J changes the answer. (A prior-only test cannot see J: J_r⁻¹(ξ) ξ = ξ, so
 // δ_k + J s = 0 holds for s = −δ_k whatever J is.) Reference that does not use prior_jacobian: the step must solve
 //
 //   A s = HᵀR⁻¹z − g_prior,     g_prior = ∂/∂s [ ½ δ(s)ᵀ P⁻¹ δ(s) ]_{s=0},   δ(s) = (x_k ⊞ s) ⊟ x_prior,
