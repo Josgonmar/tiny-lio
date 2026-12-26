@@ -149,7 +149,8 @@ class LioPipeline
     // current covariance. Returns the number of points inserted.
     std::size_t insert_scan_in_map(const lidar::PointCloud& scan);
 
-    // Drops the queued IMU samples stamped before `time_sec` (the one that straddles it is kept).
+    // Drops the queued IMU samples stamped before `time_sec`, except the last one at or before it: a propagation that
+    // starts at `time_sec` interpolates from it.
     void drop_imu_before(double time_sec);
 
     LioParams         params_;

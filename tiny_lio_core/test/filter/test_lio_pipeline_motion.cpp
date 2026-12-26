@@ -99,28 +99,26 @@ double imu_time(int k) { return k / kImuRateHz; }
 double scan_end_time(int scan) { return kFirstScanStartSecs + kScanDurationSecs * scan + kScanDurationSecs; }
 int    covering_index(int scan) { return static_cast<int>(std::ceil(scan_end_time(scan) * kImuRateHz - 1e-9)); }
 
-// IMU sample k, in the form the integrator consumes (propagate: R_k = R_{k-1} Exp((ω_m − b_g) Δt) and
-// v_k = v_{k-1} + (R_{k-1} (a_m − b_a) + g) Δt, the sample k covering the interval ending at its stamp):
-//   ω_m = Log(R_{k-1}ᵀ R_k) / Δt + b_g                        the rotation of the interval, exactly
-//   a_m = R_{k-1}ᵀ ((v_k − v_{k-1}) / Δt − g)                 the velocity change of the interval, exactly
-// (the position then follows by the trapezoid rule, which differs from the true one by Δt³ p'''/12 ≈ 4e-8 m per step).
+// IMU sample k: what an ideal IMU reads AT its timestamp (the integrator interpolates between the samples):
+//   ω_m = ω(t_k) + b_g             ω from Log(R(t_k − h)ᵀ R(t_k + h)) / 2h
+//   a_m = R(t_k)ᵀ (v̇(t_k) − g)     v̇ from (v(t_k + h) − v(t_k − h)) / 2h
+// Central differences with a tiny h: exact to ~1e-8. At the start of the motion the acceleration jumps, and this gives the
+// mean of both sides.
 ImuSample imu_sample(int k)
 {
+    constexpr double kHalfStepSecs = 1e-5;
+
+    const Motion before = true_motion(imu_time(k) - kHalfStepSecs);
+    const Motion at     = true_motion(imu_time(k));
+    const Motion after  = true_motion(imu_time(k) + kHalfStepSecs);
+
+    const Eigen::Vector3d   accel_world = (after.v - before.v) / (2.0 * kHalfStepSecs);
+    const Eigen::AngleAxisd relative(before.R.transpose() * after.R);
+
     ImuSample sample;
     sample.timestamp_sec = imu_time(k);
-    if (k == 0) {
-        sample.accel = Eigen::Vector3d(0.0, 0.0, kGravity);
-        sample.gyro  = kTrueGyroBias;
-        return sample;
-    }
-    const Motion previous = true_motion(imu_time(k - 1));
-    const Motion current  = true_motion(imu_time(k));
-
-    const Eigen::Vector3d accel_world = (current.v - previous.v) / kImuPeriodSecs;
-    sample.accel                      = previous.R.transpose() * (accel_world - Eigen::Vector3d(0.0, 0.0, -kGravity));
-
-    const Eigen::AngleAxisd relative(previous.R.transpose() * current.R);
-    sample.gyro = relative.axis() * relative.angle() / kImuPeriodSecs + kTrueGyroBias;
+    sample.accel         = at.R.transpose() * (accel_world - Eigen::Vector3d(0.0, 0.0, -kGravity));
+    sample.gyro          = relative.axis() * relative.angle() / (2.0 * kHalfStepSecs) + kTrueGyroBias;
     return sample;
 }
 
@@ -229,8 +227,8 @@ TEST(MotionTestData, TheTrajectoryIsConsistent)
     EXPECT_LT((true_motion(0.3).R - Eigen::Matrix3d::Identity()).norm(), 1e-15);
     EXPECT_GT(true_motion(1.5).v.norm(), 0.3);
 
-    // The IMU data of the rest period are those of a level IMU with the true gyro bias.
-    for (int k : {0, 10, 77}) {
+    // The IMU data of the rest period are those of a level IMU with the true gyro bias, up to the sample before the start.
+    for (int k : {0, 10, kMotionStartIndex - 1}) {
         EXPECT_LT((imu_sample(k).accel - Eigen::Vector3d(0.0, 0.0, kGravity)).norm(), 1e-12) << "k " << k;
         EXPECT_LT((imu_sample(k).gyro - kTrueGyroBias).norm(), 1e-12) << "k " << k;
     }
@@ -327,10 +325,10 @@ class LioPipelineMotionTest : public ::testing::Test
 // gyro bias are checked too: they are determined by the IMU and the filter, not directly by the LiDAR.
 TEST_F(LioPipelineMotionTest, TheEstimateFollowsTheTrueTrajectoryOfAMovingRobot)
 {
-    constexpr double kMaxPositionErrorM    = 1e-3;   // measured ≈ 4e-5; wrong deskew / extrinsics / insertion: 2e-2 .. 7e-2
-    constexpr double kMaxRotationErrorRad  = 2e-4;   // measured < 1e-5; the same mutants: 4e-3 .. 1.5e-2
-    constexpr double kMaxVelocityErrorMps  = 5e-3;   // measured ≈ 5e-4 (the cut of a sample with the 12 rad/s vibration); mutants: 3e-2 .. 3
-    constexpr double kMaxGyroBiasErrorRadS = 1e-4;   // measured ≈ 5e-7
+    constexpr double kMaxPositionErrorM    = 1e-3;   // measured ≤ 3e-4; wrong deskew / extrinsics / insertion: 2e-2 .. 7e-2
+    constexpr double kMaxRotationErrorRad  = 2e-4;   // measured ≤ 1.4e-5; the same mutants: 4e-3 .. 1.5e-2
+    constexpr double kMaxVelocityErrorMps  = 5e-3;   // measured ≤ 3.5e-3 (first scan: the acceleration jumps when the motion starts); mutants: 3e-2 .. 3
+    constexpr double kMaxGyroBiasErrorRadS = 1e-4;   // measured ≈ 6e-5 (the rate jumps too, and the first scan splits that interval)
     // Measured ≥ 0.978, at the last scan. The narrow patches at the edge of the scene, seen at a shallow angle, are not wide
     // enough for the range noise of the filter (is_wider_than_range_noise); without that check it is ≥ 0.99.
     constexpr double kMinMatchFraction     = 0.97;
@@ -399,11 +397,12 @@ TEST_F(LioPipelineMotionTest, TheMapBuiltWhileMovingLiesOnThePlanesOfTheScene)
     EXPECT_LT(worst_m, kMaxDistanceToPlaneM);
 }
 
-// The IMU sample that straddles the end of a scan serves BOTH scans: the part before t_end for the first, the rest for the next.
-// Dead reckoning checked exactly: the scans see unexplored space (no match), so the committed state is the propagated prior,
-// and it is compared with the exact solution for piecewise-constant acceleration. Dropping the straddling sample when the
-// queue is trimmed would integrate the rest of its interval with the NEXT sample and give a different velocity.
-TEST(LioPipelineMotionStandalone, AnImuSampleThatStraddlesTwoScansServesBothOfThem)
+// The two IMU samples around the end of a scan serve BOTH scans: the readings are interpolated between them before t_end for
+// the first scan, and after t_end for the next. Dead reckoning checked exactly: the scans see unexplored space (no match), so
+// the committed state is the propagated prior, and it is compared with the solution for an acceleration that is linear between
+// samples. Dropping either sample when the queue is trimmed (after the initialization or after an update) gives a different
+// velocity.
+TEST(LioPipelineMotionStandalone, TheImuSamplesAroundTheEndOfAScanServeBothScans)
 {
     constexpr double kFirstEndSecs = kFirstScanStartSecs + kScanDurationSecs;  // end of the first scan (initialization)
     LioParams params = default_lio_params(Eigen::Isometry3d::Identity(), kImuPeriodSecs);
@@ -411,11 +410,11 @@ TEST(LioPipelineMotionStandalone, AnImuSampleThatStraddlesTwoScansServesBothOfTh
     params.downsample_voxel_size_m = 0.0;
 
     // Level, no rotation (gyro = its bias = 0), and a forward acceleration that is different in every sample after the
-    // first scan: ax_k = 0.5 + 0.1 (k mod 7) [m/s²].
+    // first scan: ax_k = 0.5 + 0.1 (k mod 7) [m/s²]. The last sample before the end of that scan reads 0.
     const auto sample = [](int k) {
         ImuSample s;
         s.timestamp_sec = imu_time(k);
-        s.accel         = Eigen::Vector3d((imu_time(k - 1) >= kFirstEndSecs) ? 0.5 + 0.1 * (k % 7) : 0.0, 0.0, kGravity);
+        s.accel         = Eigen::Vector3d((imu_time(k) >= kFirstEndSecs) ? 0.5 + 0.1 * (k % 7) : 0.0, 0.0, kGravity);
         s.gyro          = Eigen::Vector3d::Zero();
         return s;
     };
@@ -443,7 +442,8 @@ TEST(LioPipelineMotionStandalone, AnImuSampleThatStraddlesTwoScansServesBothOfTh
     ASSERT_EQ(lio.process_scan(far_scan(0)).status, ScanStatus::Initialized);
     ASSERT_EQ(lio.state_time_sec(), scan_end_time(0));
 
-    // Exact dead reckoning of the x axis: the acceleration of sample k is constant on (t_{k-1}, t_k].
+    // Dead reckoning of the x axis: the acceleration is linear on [t_{k-1}, t_k], so its average over a part [lo, hi] of the
+    // interval is the mean of its values at lo and hi.
     double t = kFirstEndSecs;
     double v = 0.0;
     double p = 0.0;
@@ -452,11 +452,14 @@ TEST(LioPipelineMotionStandalone, AnImuSampleThatStraddlesTwoScansServesBothOfTh
             ASSERT_TRUE(lio.add_imu(sample(k)));
         }
         const double t_end = scan_end_time(n);
-        for (int k = 0; k <= covering_index(n); ++k) {      // all the samples: the ones outside (t, t_end] have no overlap
-            const double a  = sample(k).accel.x();
+        for (int k = 1; k <= covering_index(n); ++k) {      // all the samples: the ones outside (t, t_end] have no overlap
+            const double a0 = sample(k - 1).accel.x();
+            const double a1 = sample(k).accel.x();
+            const auto   accel_at = [&](double time_sec) { return a0 + (a1 - a0) * (time_sec - imu_time(k - 1)) * kImuRateHz; };
             const double lo = std::max(t, imu_time(k - 1));
             const double hi = std::min(t_end, imu_time(k));
             if (hi > lo) {
+                const double a = 0.5 * (accel_at(lo) + accel_at(hi));
                 p += v * (hi - lo) + 0.5 * a * (hi - lo) * (hi - lo);
                 v += a * (hi - lo);
             }

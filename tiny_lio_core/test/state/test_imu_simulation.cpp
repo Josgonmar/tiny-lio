@@ -57,6 +57,13 @@ constexpr double kNeesTol             = 1.0;
 
 constexpr double kClosedFormTol = 1e-9;
 
+// Position and velocity of the noise-free test [m, m/s]. The force f (~10 m/s²) is constant in the WORLD frame, but
+// `propagate` holds the measurement constant in the BODY frame, which turns at ω (0.62 rad/s) during the step h. With the
+// measurement taken at mid-step, what is left is second order in h. The largest term is in the position, because the held
+// force turns around its mid-step direction: h³/12 ‖ω × f‖ per step -> T h²/12 ‖ω × f‖ ~ 2.6e-5 m in the T = 2 s.
+// With the measurement at the start of the step the error would be first order: ~3e-2.
+constexpr double kMidStepTol = 5e-5;
+
 struct Trajectory
 {
     State           initial;     // R_0, p_0, v_0 and the initial (true) biases
@@ -103,12 +110,19 @@ NoiseCov noise_density_cov()
     return q_c;
 }
 
+// Time at which the IMU of step k is read: the MIDDLE of the step. `propagate` holds the measurement constant in the body
+// frame while the body turns, and the reading at mid-step is the one that represents the whole step (see kMidStepTol).
+double measurement_time(int step)
+{
+    return (step + 0.5) * kStepSecs;
+}
+
 // IMU reading of step k with NO noise, using the initial biases.
 ImuSample ideal_imu_sample(const Trajectory& trajectory, int step)
 {
     ImuSample imu_sample;
     imu_sample.gyro  = trajectory.body_rate + trajectory.initial.bg;
-    imu_sample.accel = trajectory.specific_force_at(step * kStepSecs) + trajectory.initial.ba;
+    imu_sample.accel = trajectory.specific_force_at(measurement_time(step)) + trajectory.initial.ba;
     return imu_sample;
 }
 
@@ -143,9 +157,9 @@ Eigen::Vector3d gaussian_vector(std::mt19937& rng)
 
 } // namespace
 
-// 1. Noise-free: with a perfect IMU, the numerical propagation reproduces the closed-form
-//    trajectory. (It is exact, not just approximate: the measurement at the START of each step is
-//    constant over the step, and R_k is the true rotation, so R_k a_m + g = a exactly.)
+// 1. Noise-free: with a perfect IMU, the numerical propagation reproduces the closed-form trajectory. The rotation is exact
+//    (constant ω); velocity and position are exact up to the second-order terms explained in kMidStepTol. The cases where
+//    `propagate` is exact (force constant in the body frame) are in test_imu.cpp.
 TEST(ImuSimulationTest, NoiseFreePropagationMatchesClosedForm)
 {
     const Trajectory trajectory = make_trajectory();
@@ -158,8 +172,8 @@ TEST(ImuSimulationTest, NoiseFreePropagationMatchesClosedForm)
                         .toRotationMatrix();
 
     EXPECT_TRUE(run.final_state.R.rotation().isApprox(expected_rotation, kClosedFormTol));
-    EXPECT_LT((run.final_state.v - trajectory.velocity_at(kTotalSecs)).norm(), kClosedFormTol);
-    EXPECT_LT((run.final_state.p - trajectory.position_at(kTotalSecs)).norm(), kClosedFormTol);
+    EXPECT_LT((run.final_state.v - trajectory.velocity_at(kTotalSecs)).norm(), kMidStepTol);
+    EXPECT_LT((run.final_state.p - trajectory.position_at(kTotalSecs)).norm(), kMidStepTol);
     EXPECT_EQ(run.final_state.bg, trajectory.initial.bg); // the mean of a random walk does not move
     EXPECT_EQ(run.final_state.ba, trajectory.initial.ba);
 }
@@ -199,7 +213,7 @@ TEST(ImuSimulationTest, PredictedCovarianceMatchesMonteCarloErrorSpread)
         for (int step = 0; step < kNumSteps; ++step) {
             ImuSample imu_sample;
             imu_sample.gyro  = trajectory.body_rate + true_bg + kSigmaGyro / std::sqrt(kStepSecs) * gaussian_vector(rng);
-            imu_sample.accel = trajectory.specific_force_at(step * kStepSecs) + true_ba
+            imu_sample.accel = trajectory.specific_force_at(measurement_time(step)) + true_ba
                                + kSigmaAccel / std::sqrt(kStepSecs) * gaussian_vector(rng);
 
             estimate = propagate(estimate, imu_sample, kStepSecs);

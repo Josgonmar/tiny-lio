@@ -37,8 +37,8 @@ PropagationResult propagate_to_time(
     pose_buffer.clear();
     pose_buffer.push_back(pose_of(state0, t0_sec));
 
-    // No going back in time, and the samples must reach t_end: with backward hold the step that ends at t_end uses
-    // the first sample stamped at or after t_end. The timestamps are increasing, so checking the last one is enough.
+    // No going back in time, and the samples must reach t_end: the measurement of the step that ends at t_end
+    // is interpolated up to the first sample stamped at or after t_end. The timestamps are increasing, so checking the last one is enough.
     if (t_end_sec < t0_sec || samples.empty() || samples.back().timestamp_sec < t_end_sec) {
         return result;
     }
@@ -57,16 +57,23 @@ PropagationResult propagate_to_time(
         const double dt_secs        = t_step_end_sec - t_step_start_sec;
 
         if (dt_secs > 0.0) {
+            // Average measurement over the step: the readings are linear between two samples, so it is the one at the
+            // middle of the step. Without an earlier sample there is nothing to interpolate: hold this one.
+            const double    t_middle_sec = 0.5 * (t_step_start_sec + t_step_end_sec);
+            const ImuSample measurement  = (i > 0) ? interpolate(samples[i - 1], sample, t_middle_sec) : sample;
+
             // The covariance first: F_d and G are linearized at the state at the START of the step.
-            P = propagate_covariance(x, sample, P, noise_density_cov, dt_secs);
-            x = propagate(x, sample, dt_secs);
+            P = propagate_covariance(x, measurement, P, noise_density_cov, dt_secs);
+            x = propagate(x, measurement, dt_secs);
             pose_buffer.push_back(pose_of(x, t_step_end_sec));
             t_step_start_sec = t_step_end_sec;
         }
 
-        // This sample reaches t_end: the last step was cut here. The sample is still needed by the next call.
+        // This sample reaches t_end: the last step was cut here. The next call starts at t_end, and its first step
+        // interpolates between the last sample stamped at or before t_end and the one after it: both are still needed.
         if (sample.timestamp_sec >= t_end_sec) {
-            result.first_needed = i;
+            const bool ends_at_sample = (sample.timestamp_sec == t_end_sec);
+            result.first_needed       = (ends_at_sample || i == 0) ? i : i - 1;
             break;
         }
     }

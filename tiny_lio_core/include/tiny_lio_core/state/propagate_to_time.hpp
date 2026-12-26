@@ -12,18 +12,21 @@ namespace tiny_lio_core::state {
 // Propagates the filter (mean AND covariance) from the state time t0 to t_end with the IMU samples in between, and
 // records the trajectory it follows in a pose buffer (what deskew_pointcloud needs).
 //
-// Which sample covers which interval (BACKWARD HOLD): sample i, stamped t_i, is the measurement that was taken at the
-// END of the interval (t_{i-1}, t_i] and is held constant over it, as `propagate` assumes. Step k of this call is
+// Which measurement each step uses (AVERAGE OF LINEAR READINGS): sample i is the value of ω and a at t_i, and the
+// readings are taken as linear between two samples. `propagate` needs one constant measurement per step: the average over
+// the step, which is the interpolated reading at its midpoint. Step k of this call is
 //
-//   [ t_a, t_b ] = [ max(t_{i-1}, t0),  min(t_i, t_end) ],   dt = t_b − t_a,   measurement = sample i
+//   [ t_a, t_b ] = [ max(t_{i-1}, t0),  min(t_i, t_end) ],   dt = t_b − t_a
+//   measurement  = interpolate(sample i−1, sample i, (t_a + t_b) / 2)        (whole interval: the mean of both samples)
 //
 // for every sample whose interval overlaps (t0, t_end). The first step starts at t0 (the state time), not at the
-// previous sample, and the last one is CUT at t_end. The sample that straddles t_end therefore covers part of this
-// call and part of the next one; the caller must keep it (see `first_needed`).
+// previous sample, and the last one is CUT at t_end. The two samples around t_end are therefore used by this call and by
+// the next one; the caller must keep both (see `first_needed`). If there is no sample before the first step (the queue
+// starts after t0), that step holds its only sample constant.
 //
 // For every step, in this order (F_d and G depend on the state at the START of the step):
-//   1. P ← propagate_covariance(x, sample, P, noise_density_cov, dt)
-//   2. x ← propagate(x, sample, dt)
+//   1. P ← propagate_covariance(x, measurement, P, noise_density_cov, dt)
+//   2. x ← propagate(x, measurement, dt)
 //   3. pose_buffer.push_back({x.p, x.R, t_b})
 //
 // Steps of zero (or negative) length are skipped, so the timestamps of the buffer are strictly increasing, as
@@ -42,9 +45,9 @@ namespace tiny_lio_core::state {
 //   - t_end < t0, or
 //   - the samples do not cover (t0, t_end]: there is none with t_i >= t_end (the caller should wait for more IMU data).
 //
-// first_needed : index of the first sample that the NEXT call can still need, i.e. the first one with t_i >= t_end (the
-//                one that straddles t_end). The caller can drop the samples [0, first_needed). It is 0 when ok is
-//                false: the call will be retried with the same samples plus new ones, so nothing can be dropped.
+// first_needed : index of the first sample that the NEXT call can still need, i.e. the last one with t_i <= t_end (its
+//                first step starts at t_end and interpolates from there). 0 if there is none. The caller can drop the
+//                samples [0, first_needed). It is 0 when ok is false: the call will be retried with the same samples plus new ones, so nothing can be dropped.
 struct PropagationResult
 {
     State       state;

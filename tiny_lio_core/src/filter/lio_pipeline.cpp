@@ -245,7 +245,7 @@ std::size_t LioPipeline::insert_scan_in_map(const lidar::PointCloud& scan)
 
 void LioPipeline::drop_imu_before(double time_sec)
 {
-    while (!imu_queue_.empty() && imu_queue_.front().timestamp_sec < time_sec) {
+    while (imu_queue_.size() > 1 && imu_queue_[1].timestamp_sec <= time_sec) {
         imu_queue_.pop_front();
     }
 }

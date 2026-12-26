@@ -17,15 +17,15 @@ void ImuForwardPropagator::reset(const State& state, const State::Cov& covarianc
     initialized_      = true;
     angular_velocity_ = Eigen::Vector3d::Zero();
 
-    // Drop what no later posterior can need. The straddling sample (first with t_i >= time_sec) stays: it covers the
-    // first step after time_sec.
-    while (!history_.empty() && history_.front().timestamp_sec < time_sec) {
+    // Drop what no later posterior can need. The last sample stamped at or before time_sec stays: the first step after
+    // time_sec interpolates from it.
+    while (history_.size() > 1 && history_[1].timestamp_sec <= time_sec) {
         history_.pop_front();
     }
 
-    for (const ImuSample& sample : history_) {
-        if (sample.timestamp_sec > time_sec_) {
-            step(sample);
+    for (std::size_t i = 0; i < history_.size(); ++i) {
+        if (history_[i].timestamp_sec > time_sec_) {
+            step(i);
         }
     }
 }
@@ -41,26 +41,33 @@ bool ImuForwardPropagator::add(const ImuSample& sample)
     trim_history();
 
     if (initialized_ && sample.timestamp_sec > time_sec_) {
-        step(sample);
+        step(history_.size() - 1);
         advanced_ = true;
     }
     return true;
 }
 
-void ImuForwardPropagator::step(const ImuSample& sample)
+void ImuForwardPropagator::step(std::size_t index)
 {
-    const double dt = sample.timestamp_sec - time_sec_;
+    const ImuSample& sample = history_[index];
+    const double     dt     = sample.timestamp_sec - time_sec_;
+
+    // Same measurement as propagate_to_time: the reading at the middle of the step.
+    const double    t_middle_sec = 0.5 * (time_sec_ + sample.timestamp_sec);
+    const ImuSample measurement  = (index > 0) ? interpolate(history_[index - 1], sample, t_middle_sec) : sample;
+
     // Same order as propagate_to_time: F_d and G use the state at the START of the step.
-    covariance_       = propagate_covariance(state_, sample, covariance_, noise_density_cov_, dt);
-    state_            = propagate(state_, sample, dt);
+    covariance_       = propagate_covariance(state_, measurement, covariance_, noise_density_cov_, dt);
+    state_            = propagate(state_, measurement, dt);
     time_sec_         = sample.timestamp_sec;
-    angular_velocity_ = sample.gyro - state_.bg;
+    angular_velocity_ = sample.gyro - state_.bg; // at the sample time, so NOT the average
 }
 
 void ImuForwardPropagator::trim_history()
 {
     const double oldest_kept = history_.back().timestamp_sec - history_secs_;
-    while (history_.size() > 1 && history_.front().timestamp_sec < oldest_kept) {
+    // At least two samples stay: the last step interpolates between them.
+    while (history_.size() > 2 && history_.front().timestamp_sec < oldest_kept) {
         history_.pop_front();
     }
 }
