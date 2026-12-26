@@ -16,7 +16,7 @@ with Eigen + [manif](https://github.com/artivis/manif) and ROS2 Jazzy. Local map
 For every scan:
 
 1. **Preprocess** the raw scan: blind/max range filter and 1-of-N decimation.
-2. **Propagate** the state and covariance with the IMU up to the end of the scan.
+2. **Propagate** the state and covariance with the IMU up to the end of the scan (see [The filter](#the-filter)).
 3. **Deskew** every point to the end of the scan with the propagated trajectory.
 4. **Downsample** the deskewed scan on a voxel grid, keeping the real point closest to each voxel's centroid.
 5. **Update** the state with an iterated EKF on the manifold, using point-to-plane residuals against the voxel map.
@@ -24,6 +24,21 @@ For every scan:
 
 The first scan initializes the filter from a static IMU window: gravity-aligned world, yaw 0, origin at the IMU.
 **Keep the sensor still for the first ~0.5 s.**
+
+## The filter
+The state has 18 degrees of freedom:
+
+| Block | Lives on | Error |
+|---|---|---|
+| Position, rotation and velocity of the IMU in the world | SE_2(3), the "extended pose" | (δp, δθ, δv), all in the IMU frame |
+| Gyro bias, accelerometer bias, gravity | R³ each | additive |
+
+- **Error:** a right perturbation, `X_true = X̂ · Exp(ξ)` with `ξ = (δp, δθ, δv)`, which is manif's order for the SE_2(3) tangent.
+- **Why SE_2(3):** the IMU noise and the errors it drives are all in the IMU frame. The noise Jacobian is then constant, and the orientation only enters the error dynamics through gravity.
+- **IMU propagation:** exact when the angular rate and the specific force are constant in the IMU frame during a step, so it accounts for the body turning while it accelerates.
+- **IMU readings:** taken as the values at their timestamps and as linear between two samples. Each step uses their average over the step.
+
+The idea of propagating the pose jointly comes from [SE(3)-LIO](https://arxiv.org/abs/2603.16118), here with the velocity in the group too. Its uncertainty-aware motion compensation is not implemented.
 
 ## Packages
 - `tiny_lio_core`: the filter, as a pure C++ library with no ROS dependencies (state, IMU, deskew, map, IEKF).
@@ -102,13 +117,13 @@ Both odometries describe the IMU:
 
 | Dataset | Sequence | Sensors | Duration / path | ATE RMSE | ATE max | Time per scan (p50 / p95) | Config |
 |---|---|---|---|---|---|---|---|
-| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 223 m | 0.006 m | 0.015 m | 5.0 / 9.0 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
-| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 109 m | 0.003 m | 0.007 m | 6.7 / 11.9 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
-| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.026 m | 8.8 / 15.7 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
-| [NTU VIRAL](https://ntu-aris.github.io/ntu_viral_dataset/) (real, hexacopter) | `spms_01` | Ouster OS1-16 (horizontal one, 10 Hz) + VectorNav VN-100 (~389 Hz) | 418 s / 580 m | 0.060 m | 0.178 m | 11.9 / 26.8 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
-| NTU VIRAL (real, hexacopter) | `spms_02` | same | 365 s / 750 m | 0.072 m | 0.207 m | 6.1 / 18.8 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
-| NTU VIRAL (real, hexacopter) | `eee_03` | same | 180 s / 135 m | 0.026 m | 0.083 m | 16.0 / 29.5 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
-| NTU VIRAL (real, hexacopter) | `nya_03` (indoor) | same | 409 s / 320 m | 0.025 m | 0.086 m | 10.0 / 15.9 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| [MVSim](https://github.com/MRPT/mvsim) SLAM bench (simulated) | `office/walk` | Ouster OS1-32 (rolling shutter, 10 Hz) + IMU (200 Hz) | 232 s / 224 m | 0.006 m | 0.012 m | 4.6 / 9.6 ms | [`mvsim_office_walk.yaml`](tiny_lio_ros/config/mvsim_office_walk.yaml) |
+| MVSim SLAM bench (simulated) | `stair_course/dog_course` (legged, 6 m climb) | same | 160 s / 108 m | 0.002 m | 0.005 m | 7.9 / 13.7 ms | [`mvsim_stair_dog_course.yaml`](tiny_lio_ros/config/mvsim_stair_dog_course.yaml) |
+| MVSim SLAM bench (simulated) | `warehouse/aisles` | same | 218 s / 410 m | 0.013 m | 0.026 m | 10.3 / 18.2 ms | [`mvsim_warehouse_aisles.yaml`](tiny_lio_ros/config/mvsim_warehouse_aisles.yaml) |
+| [NTU VIRAL](https://ntu-aris.github.io/ntu_viral_dataset/) (real, hexacopter) | `spms_01` | Ouster OS1-16 (horizontal one, 10 Hz) + VectorNav VN-100 (~389 Hz) | 418 s / 582 m | 0.059 m | 0.174 m | 12.7 / 26.3 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `spms_02` | same | 365 s / 749 m | 0.073 m | 0.210 m | 7.2 / 19.9 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `eee_03` | same | 180 s / 135 m | 0.026 m | 0.083 m | 19.2 / 36.0 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
+| NTU VIRAL (real, hexacopter) | `nya_03` (indoor) | same | 409 s / 321 m | 0.025 m | 0.086 m | 11.3 / 19.2 ms | [`ntu_viral.yaml`](tiny_lio_ros/config/ntu_viral.yaml) |
 
 How these numbers are obtained:
 - **ATE** is the RMSE of the position error after an SE(3) alignment of the whole trajectory (Umeyama, no scale).
@@ -120,9 +135,9 @@ How these numbers are obtained:
   have it (`spms_01` 78 %, `spms_02` 72 %, `eee_03` 83 %, `nya_03` 96 %), and the path length is the one of the estimate.
   The noise was tuned on `spms_01`; the other sequences use the same file without changes.
 - **Time per scan** is the wall time of one `LioPipeline::process_scan` call: preprocessing, propagation, deskew,
-  IEKF update and map insertion. It was measured during a real-time (1×) bag replay on an AMD Ryzen 7 7745HX
-  (Release build, `num_threads: 4`), with the power profile set to `performance` (`powerprofilesctl set performance`):
-  with `balanced` the times are longer.
+  IEKF update and map insertion. It was measured during a real-time (1×) bag replay, with up to four sequences running at
+  once, on an AMD Ryzen 7 7745HX (Release build, `num_threads: 4`), with the power profile set to `performance`
+  (`powerprofilesctl set performance`): with `balanced` the times are longer.
 - Each MVSim sequence has its own config file, with the best configuration for each case. They do NOT hold the same values.
   All the NTU VIRAL sequences share one.
 
@@ -182,5 +197,17 @@ I'm using [Bonxai](https://github.com/facontidavide/Bonxai) for the visualizatio
   pages = {270--280},
   year = {2022},
   doi = {10.1177/02783649211052312}
+}
+```
+
+```bibtex
+@misc{shin2026se3lio,
+      title={SE(3)-LIO: Smooth IMU Propagation With Jointly Distributed Poses on SE(3) Manifold for Accurate and Robust LiDAR-Inertial Odometry}, 
+      author={Gunhee Shin and Seungjae Lee and Jei Kong and Youngwoo Seo and Hyun Myung},
+      year={2026},
+      eprint={2603.16118},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2603.16118}, 
 }
 ```

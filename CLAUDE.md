@@ -2,13 +2,13 @@
 
 ## 1. Project
 
-From-scratch implementation of a LiDAR-inertial odometry inspired by FAST-LIO2, using an iterated Kalman filter (IEKF) on manifolds (SO(3), SE(3)). The goal is **simple, clear and efficient** code, not a copy of FAST-LIO2.
+From-scratch implementation of a LiDAR-inertial odometry inspired by FAST-LIO2, using an iterated Kalman filter (IEKF) on manifolds: SE_2(3) for position, rotation and velocity, R³ for the biases and gravity. The goal is **simple, clear and efficient** code, not a copy of FAST-LIO2.
 
 Stack:
 - C++17 (or newer, if ROS 2 Jazzy supports it without issues)
 - ROS 2 Jazzy, `ament_cmake`
 - Eigen 3 for linear algebra
-- `manif` for Lie group operations (SO3, SE3, retractions, Jacobians)
+- `manif` for Lie group operations (SO3, SE_2_3, retractions, Jacobians)
 - `VoxelMap` (https://github.com/HViktorTsoi/PV-LIO/tree/master) for local mapping.
 - GoogleTest for unit tests
 
@@ -45,6 +45,11 @@ Before starting a step, confirm the previous one has been validated (test or exp
 - Equations: explain every term, its dimensions and its units.
 - Jacobians: derive analytically, but **always validate with finite differences** in a unit test.
 - Perturbations: state explicitly whether they are right or left (`X ⊞ δx` vs `δx ⊞ X`) and stay consistent with manif.
+- State and error (18 DOF, order of `State::Idx`): δx = (δp, δθ, δv, δb_g, δb_a, δg).
+  - (R, p, v) form X ∈ SE_2(3) with a RIGHT perturbation, X = X̂ Exp(ξ), ξ = (δp, δθ, δv). The biases and g are additive.
+  - p and v are stored in the world frame, but their errors are in the IMU (body) frame: p ≈ p̂ + R̂ δp, v ≈ v̂ + R̂ δv. State the frame explicitly (δp_B / δp_W) when both appear.
+  - ROS messages need the pose covariance about the world axes: the conversion is in `tiny_lio_ros` (`msg_conversion`).
+- IMU steps: `propagate` is exact for ω and a constant in the body frame during the step. Samples are the values at their timestamps, linear in between, and a step uses the reading at its midpoint (the average over the step).
 - Covariances: symmetric and positive semi-definite; verify this in tests.
 - IMU noise and bias: state units (rad/s, m/s², random walk rates) and where the values come from.
 
@@ -58,7 +63,7 @@ Before starting a step, confirm the previous one has been validated (test or exp
 - Do not use `auto` with Eigen expressions (risk of dangling references); use explicit `Eigen::Matrix` types or `.eval()` when needed.
 
 **manif**
-- Check in the documentation the component order of the `SE3` tangent (translation/rotation), and the difference between `Log`, `Exp`, `rplus`, `lplus` and the left/right Jacobians.
+- The tangent of `SE_2_3` is ordered (ρ, θ, ν) = (position, rotation, velocity). For any other group, check the order in the documentation, as well as the difference between `Log`, `Exp`, `rplus`, `lplus` and the left/right Jacobians.
 - Centralize the state in a single structure and document the order of its components.
 
 **General C++**
@@ -81,7 +86,7 @@ Before starting a step, confirm the previous one has been validated (test or exp
 ws/src/
 ├── tiny_lio_core/        # Pure C++ library: state, IMU, deskew, map, IEKF
 │   ├── include/tiny_lio_core/
-│   │   ├── state/        # state, imu (propagation), pose (interpolation),
+│   │   ├── state/        # state, imu (propagation of one step, interpolation of readings), pose (interpolation),
 │   │   │                 # propagate_to_time (IMU queue -> state/covariance/poses at a time), static_init (gravity-aligned start)
 │   │   ├── lidar/        # point_cloud, deskew, point_covariance (LiDAR ranging model)
 │   │   ├── map/          # voxel_index, map_point, plane, octree, voxel_map,
