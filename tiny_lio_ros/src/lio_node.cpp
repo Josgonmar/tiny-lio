@@ -635,7 +635,7 @@ void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
                 pipeline_.map().num_voxels());
     }
 
-    // The IMU kept for gyro_at: only what can still cover the next scan end (the straddling sample stays).
+    // The IMU kept for gyro_at: only what can still cover the next scan end (the last sample at or before this one stays).
     while (recent_imu_.size() > 1 && recent_imu_[1].timestamp_sec <= pipeline_.state_time_sec()) {
         recent_imu_.pop_front();
     }
@@ -643,10 +643,11 @@ void TinyLioNode::handle_result(const ScanResult& result, double processing_ms)
 
 Eigen::Vector3d TinyLioNode::gyro_at(double time_sec) const
 {
-    // Backward hold: the sample that covers time_sec is the first one stamped at or after it.
-    for (const core::state::ImuSample& sample : recent_imu_) {
-        if (sample.timestamp_sec >= time_sec) {
-            return sample.gyro;
+    // Interpolated between the two samples around time_sec, as the filter does. Without an earlier sample, the first one.
+    for (std::size_t i = 0; i < recent_imu_.size(); ++i) {
+        if (recent_imu_[i].timestamp_sec >= time_sec) {
+            return (i > 0) ? core::state::interpolate(recent_imu_[i - 1], recent_imu_[i], time_sec).gyro
+                           : recent_imu_[i].gyro;
         }
     }
     return recent_imu_.empty() ? Eigen::Vector3d::Zero() : recent_imu_.back().gyro;

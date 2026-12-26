@@ -29,8 +29,8 @@ struct GaussNewtonStep
 //   A s = b,    A = Jᵀ P⁻¹ J + HᵀR⁻¹H          (18×18, symmetric positive definite)
 //               b = HᵀR⁻¹z − Jᵀ P⁻¹ δ_k        (18×1)
 //
-// HᵀR⁻¹H and HᵀR⁻¹z come from `measurements`, which stores only the (δθ, δp) block: they are expanded to 18×18 /
-// 18×1 by putting them at State::Idx::R (top-left 6×6 / first 6 entries) and ZEROS everywhere else (the
+// HᵀR⁻¹H and HᵀR⁻¹z come from `measurements`, which stores only the (δp, δθ) block: they are expanded to 18×18 /
+// 18×1 by putting them at State::Idx::P (top-left 6×6 / first 6 entries) and ZEROS everywhere else (the
 // measurements say nothing about v, b_g, b_a, g).
 //
 // For x_k = x_prior (δ_k = 0, J = I) this is the information form of the standard Kalman update,

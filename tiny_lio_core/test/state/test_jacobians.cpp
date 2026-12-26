@@ -89,7 +89,7 @@ class JacobianTest : public ::testing::Test
 // missing identity: >= ~1e-3). A wrong or missing block therefore cannot hide.
 TEST_F(JacobianTest, ErrorStateTransitionMatchesFiniteDifferences)
 {
-    const std::array<std::string, 6> block_names = {"R", "P", "V", "BG", "BA", "G"};
+    const std::array<std::string, 6> block_names = {"P", "R", "V", "BG", "BA", "G"}; // order of State::Idx
 
     for (int trial = 0; trial < 20; ++trial) {
         const State      state      = random_state();
@@ -150,7 +150,7 @@ TEST_F(JacobianTest, NoiseJacobianMeasurementColumnsMatchFiniteDifferences)
             numerical.col(j) = (plus - minus) / (2.0 * kFiniteDiffStep * kStepSecs);
         }
 
-        const NoiseJacobian analytic = noise_jacobian(state);
+        const NoiseJacobian analytic = noise_jacobian();
 
         EXPECT_LT((analytic.leftCols<kMeasurementNoiseDim>() - numerical).cwiseAbs().maxCoeff(), kNoiseTol)
                 << "trial " << trial;
@@ -161,7 +161,7 @@ TEST_F(JacobianTest, NoiseJacobianMeasurementColumnsMatchFiniteDifferences)
 // an identity, and everything that is not one of the four blocks of G is exactly zero.
 TEST_F(JacobianTest, NoiseJacobianHasExpectedBiasBlocksAndSparsity)
 {
-    const NoiseJacobian noise_jac = noise_jacobian(random_state());
+    const NoiseJacobian noise_jac = noise_jacobian();
 
     // Position (rows P) and gravity (rows G) receive no noise at all.
     const double position_rows_max = noise_jac.middleRows<3>(State::Idx::P).cwiseAbs().maxCoeff();

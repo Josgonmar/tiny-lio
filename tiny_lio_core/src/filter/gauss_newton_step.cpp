@@ -6,7 +6,7 @@ namespace tiny_lio_core::filter {
 
 namespace {
 
-// Size of the (δθ, δp) block: the only part of the state the point-plane measurements depend on.
+// Size of the (δp, δθ) block: the only part of the state the point-plane measurements depend on.
 constexpr int kPoseDof = 6;
 
 } // namespace
@@ -23,13 +23,14 @@ GaussNewtonStep gauss_newton_step(
     const State::Tangent delta_k = x_k.boxminus(x_prior);
     const State::Cov     J       = prior_jacobian(delta_k);
 
-    // Measurement part: HᵀR⁻¹H (18×18) and HᵀR⁻¹z (18×1). The accumulator stores only the (δθ, δp) block, so
-    // expand it to the full state. Everything else is ZERO: the matches say nothing about v, b_g, b_a, g.
+    // Measurement part: HᵀR⁻¹H (18×18) and HᵀR⁻¹z (18×1). The accumulator stores only the (δp, δθ) block, which
+    // starts at State::Idx::P, so expand it to the full state. Everything else is ZERO: the matches say nothing about
+    // v, b_g, b_a, g.
     State::Cov     measurement_information = State::Cov::Zero();
     State::Tangent measurement_gradient    = State::Tangent::Zero();
 
-    measurement_information.block<kPoseDof, kPoseDof>(State::Idx::R, State::Idx::R) = measurements.information;
-    measurement_gradient.segment<kPoseDof>(State::Idx::R)                           = measurements.gradient;
+    measurement_information.block<kPoseDof, kPoseDof>(State::Idx::P, State::Idx::P) = measurements.information;
+    measurement_gradient.segment<kPoseDof>(State::Idx::P)                           = measurements.gradient;
 
     // Prior part, transported from the tangent space at x_prior to the one at x_k: Jᵀ P⁻¹ J and Jᵀ P⁻¹ δ_k.
     const State::Cov     prior_information = J.transpose() * P_inverse * J;

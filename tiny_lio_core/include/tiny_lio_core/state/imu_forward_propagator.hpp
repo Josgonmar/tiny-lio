@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <deque>
 
 #include <Eigen/Dense>
@@ -18,8 +19,8 @@ namespace tiny_lio_core::state {
 // still extrapolating from x_{k-1}⁺. When x_k⁺ arrives (`reset`), everything after t_k must be recomputed from it.
 // `reset` does that: it restarts from (x_k⁺, P_k⁺, t_k) and REPLAYS the buffered samples newer than t_k.
 //
-// Same discretization as propagate_to_time (backward hold): sample i, stamped t_i, covers (t_{i-1}, t_i]; the first
-// step after t_k starts at t_k and uses the first sample with t_i > t_k. After the same samples, the state of this
+// Same discretization as propagate_to_time: each step uses the average of the readings over it, interpolated between the
+// samples i−1 and i; the first step after t_k starts at t_k and ends at the first sample with t_i > t_k. After the same samples, the state of this
 // object equals propagate_to_time(x_k⁺, P_k⁺, t_k, samples, t_i) exactly.
 //
 // Not thread-safe: one owner (the IMU callback); the posterior is handed over by the caller.
@@ -32,8 +33,8 @@ class ImuForwardPropagator
     ImuForwardPropagator(const NoiseCov& noise_density_cov, double history_secs);
 
     // New posterior (state and covariance at time_sec): restart from it and replay the buffered samples with
-    // t_i > time_sec. Samples older than time_sec are dropped (later posteriors are later), except the one that
-    // straddles it.
+    // t_i > time_sec. Samples older than time_sec are dropped (later posteriors are later), except the last
+    // one stamped at or before it: the first step interpolates from it.
     void reset(const State& state, const State::Cov& covariance, double time_sec);
 
     // Adds one IMU sample and, if a posterior was given, propagates to its timestamp. Returns false (and ignores the
@@ -54,8 +55,9 @@ class ImuForwardPropagator
     Eigen::Vector3d    angular_velocity() const noexcept { return angular_velocity_; }
 
   private:
-    // One step from time_sec_ to sample.timestamp_sec with the sample held constant (backward hold).
-    void step(const ImuSample& sample);
+    // One step from time_sec_ to the timestamp of history_[index], with the average of the readings over it (interpolated
+    // from history_[index − 1]; if there is none, history_[index] is held constant).
+    void step(std::size_t index);
     void trim_history();
 
     NoiseCov   noise_density_cov_;

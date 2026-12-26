@@ -28,21 +28,23 @@ tiny_lio_core::state::ImuSample from_ros_imu(const sensor_msgs::msg::Imu& msg, d
 
 // ---------------------------------------------------------------- odometry
 //
-// The state is ^W T_I (IMU in the world) with the RIGHT perturbation R = R̂ Exp(δθ), δθ in the IMU frame, and δp, δv in
-// the world frame (state.hpp). nav_msgs/Odometry wants:
+// The state is ^W T_I (IMU in the world) with the RIGHT perturbation of SE_2(3): δp, δθ and δv are all in the IMU frame
+// (state.hpp). To first order R = R̂ (I + [δθ]×), p = p̂ + R̂ δp, v = v̂ + R̂ δv. nav_msgs/Odometry wants:
 //   - pose (and its covariance) in header.frame_id = W, ordered (x, y, z, rot_x, rot_y, rot_z): position error, then a
 //     rotation error about the FIXED world axes, i.e. the LEFT perturbation R = Exp(δθ_W) R̂;
 //   - twist (and its covariance) in child_frame_id = I: v_I = Rᵀ v and ω_I.
 // Each covariance is J P Jᵀ with the 6×18 Jacobian of those quantities with respect to the error state δx.
 using RosJacobian = Eigen::Matrix<double, 6, tiny_lio_core::state::State::DOF>;
 
-// ∂(δp_W, δθ_W)/∂δx. From R̂ Exp(δθ) = Exp(R̂ δθ) R̂:  δθ_W = R̂ δθ  and  δp_W = δp.
-//   rows 0-2: [0  I  0 0 0 0]       rows 3-5: [R̂  0  0 0 0 0]          (columns in State::Idx order)
+// ∂(δp_W, δθ_W)/∂δx, with δp_W = p − p̂. Both errors are only rotated to the world:  δp_W = R̂ δp,  and from
+// R̂ Exp(δθ) = Exp(R̂ δθ) R̂,  δθ_W = R̂ δθ.
+//   rows 0-2: [R̂  0  0 0 0 0]       rows 3-5: [0  R̂  0 0 0 0]          (columns in State::Idx order)
 RosJacobian pose_jacobian_ros(const tiny_lio_core::state::State& state);
 
 // ∂(v_I, ω_I)/∂δx with v_I = Rᵀ v and ω_I = ω_m − b_g (ω_m is a measurement, not part of the state):
-//   (R̂ Exp(δθ))ᵀ (v + δv) ≈ (I − [δθ]×) R̂ᵀ (v + δv) ≈ R̂ᵀ v + R̂ᵀ δv + [R̂ᵀ v]× δθ
-//   rows 0-2: [[R̂ᵀ v]×  0  R̂ᵀ  0  0  0]     rows 3-5: [0  0  0  −I  0  0]
+//   (R̂ Exp(δθ))ᵀ (v̂ + R̂ δv) ≈ (I − [δθ]×) (R̂ᵀ v̂ + δv) ≈ R̂ᵀ v̂ + δv + [R̂ᵀ v̂]× δθ
+//   rows 0-2: [0  [R̂ᵀ v̂]×  I  0  0  0]     rows 3-5: [0  0  0  −I  0  0]
+// δv is already the error in the IMU frame, but v_I also changes with the attitude used to rotate v, hence the δθ term.
 // The angular-velocity covariance therefore has only the gyro-bias part (the gyro's own noise is not added).
 RosJacobian twist_jacobian_ros(const tiny_lio_core::state::State& state);
 

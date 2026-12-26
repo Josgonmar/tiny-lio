@@ -19,8 +19,9 @@ namespace tiny_lio_core::filter {
 //   Σ_W = W_R_L Σ_L W_R_Lᵀ  +  G P_pose Gᵀ      [m²]
 //
 //   W_R_L Σ_L W_R_Lᵀ = point_covariance(p_L, sigmas, W_R_L),  W_R_L = R R_IL    sensor noise (ranging model)
-//   G = ∂p_W/∂(δθ, δp) = [ −R [u]× | I₃ ]       (3×6) first order, right perturbation R ⊞ δθ = R Exp(δθ)
-//                                                (the same G whose projection on n gives point_plane_jacobian)
+//   G = ∂p_W/∂(δp, δθ) = [ R | −R [u]× ]        (3×6) first order, right perturbation of SE_2(3) (see state.hpp):
+//                                                δp and δθ are in the BODY frame, so R takes both to the world
+//                                                (nᵀ G is point_plane_jacobian)
 //
 // It also carries the origin of the LiDAR in the world, R p_IL + p, the same for every point of the scan.
 //
@@ -33,8 +34,8 @@ namespace tiny_lio_core::filter {
 //
 // state           : the state AFTER iekf_update (IekfResult::state). It must be the same one the covariance
 //                   below refers to.
-// pose_covariance : P_pose, 6×6, order (δθ, δp): the top-left 6×6 block of IekfResult::covariance
-//                   (State::Idx::R = 0 and State::Idx::P = 3 are consecutive). Symmetric PSD.
+// pose_covariance : P_pose, 6×6, order (δp, δθ): the top-left 6×6 block of IekfResult::covariance
+//                   (State::Idx::P = 0 and State::Idx::R = 3 are consecutive). Symmetric PSD.
 // I_T_L           : LiDAR -> IMU extrinsics (the convention of measurement_model.hpp, NOT deskew's L_T_I)
 // scan            : the same deskewed cloud the filter used (points in the LiDAR frame, common reference time)
 // params          : only `sigmas` and `min_range_m` are used (the gates belong to the matching, not to the

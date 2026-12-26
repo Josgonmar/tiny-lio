@@ -29,7 +29,7 @@ struct Match {
     double variance_m2;
 };
 
-// Random match: random Jacobian row (the real one is [-nᵀR[u]×, nᵀ], any row is valid for the accumulator),
+// Random match: random Jacobian row (the real one is [nᵀR, −nᵀR[u]×], any row is valid for the accumulator),
 // residual in ±kMaxResidualM and variance in [kMinVarianceM2, kMaxVarianceM2].
 std::vector<Match> random_matches(int count, std::mt19937& rng)
 {
@@ -144,12 +144,12 @@ TEST(MeasurementAccumulatorTest, PositivePointResidualPushesThePoseTheOtherWay)
     MeasurementAccumulator acc;
     for (int axis = 0; axis < 3; ++axis) {
         Row6 h = Row6::Zero();
-        h(3 + axis) = 1.0; // d r / d p = nᵀ = e_axis
+        h(axis)     = 1.0; // ∂r/∂δp = nᵀ R = e_axis (R = I)
         acc.add(h, residuals_m[axis], kVarianceM2);
     }
 
-    const Eigen::Matrix3d information_pp = acc.information.bottomRightCorner<3, 3>();
-    const Eigen::Vector3d gradient_p     = acc.gradient.tail<3>();
+    const Eigen::Matrix3d information_pp = acc.information.topLeftCorner<3, 3>();
+    const Eigen::Vector3d gradient_p     = acc.gradient.head<3>();
     const Eigen::Vector3d delta_p        = information_pp.ldlt().solve(gradient_p);
 
     EXPECT_NEAR(delta_p(0), -0.10, kTol);
@@ -187,7 +187,7 @@ TEST(MeasurementAccumulatorTest, MatchesTheDenseStackedForm)
               1e-12 * information_scale);
     EXPECT_LT((acc.gradient - dense_gradient.head<6>()).cwiseAbs().maxCoeff(), 1e-12 * gradient_scale);
 
-    // Everything outside the (δθ, δp) block is exactly zero in the dense result.
+    // Everything outside the (δp, δθ) block is exactly zero in the dense result.
     const Eigen::MatrixXd unused_columns = dense_information.topRightCorner(6, 12);
     const Eigen::MatrixXd unused_rows    = dense_information.bottomRows(12);
     const Eigen::VectorXd unused_entries = dense_gradient.tail(12);

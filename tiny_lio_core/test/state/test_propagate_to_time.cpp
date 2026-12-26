@@ -70,8 +70,18 @@ std::deque<ImuSample> regular_samples(int count)
     return samples;
 }
 
-// Same stream, but with the gyro equal to the bias of `state`: ω = 0, so R stays constant and the world acceleration is
-// constant inside every sample. With that, the mean propagation has an exact closed form, whatever the steps are.
+// (1 − alpha) a + alpha b, written here and not with the library's `interpolate`: the measurement of a step whose midpoint
+// is at the fraction alpha of the interval between the samples a and b.
+ImuSample blend(const ImuSample& a, const ImuSample& b, double alpha)
+{
+    ImuSample sample;
+    sample.gyro  = (1.0 - alpha) * a.gyro + alpha * b.gyro;
+    sample.accel = (1.0 - alpha) * a.accel + alpha * b.accel;
+    return sample;
+}
+
+// Same stream, but with the gyro equal to the bias of `state`: ω = 0, so R stays constant and the world acceleration
+// changes only with the accelerometer. With that, the mean propagation has a closed form.
 void remove_rotation(std::deque<ImuSample>& samples, const State& state)
 {
     for (ImuSample& sample : samples) {
@@ -165,13 +175,13 @@ class PropagateToTimeTest : public ::testing::Test
 
 // The convention, on a case small enough to follow by hand. t0 = 1.00, samples stamped 1.02 / 1.04 / 1.06, t_end = 1.05:
 //
-//   step 1: [1.00, 1.02] with the sample stamped 1.02     (the sample at the END of the interval)
-//   step 2: [1.02, 1.04] with the sample stamped 1.04
-//   step 3: [1.04, 1.05] with the sample stamped 1.06     (the last step is CUT at t_end)
+//   step 1: [1.00, 1.02] with the sample stamped 1.02                   (there is no earlier one: it is held)
+//   step 2: [1.02, 1.04] with the mean of the samples 1.02 and 1.04      (midpoint 1.03: half of the way)
+//   step 3: [1.04, 1.05] with the readings at 1.045, a quarter of the way from 1.04 to 1.06   (CUT at t_end)
 //
 // The expected result chains the library's own propagate / propagate_covariance over these steps. The three samples are
-// all different, so using a neighbouring sample, or the full 0.02 s of the last step, changes the result.
-TEST_F(PropagateToTimeTest, TheStepsFollowTheBackwardHoldRule)
+// all different, so using one sample alone, the reading at t_end, or the full 0.02 s of the last step, changes the result.
+TEST_F(PropagateToTimeTest, EachStepUsesTheReadingAtItsMidpoint)
 {
     const ImuSample s1 = make_sample(1.02, 1);
     const ImuSample s2 = make_sample(1.04, 2);
@@ -180,12 +190,13 @@ TEST_F(PropagateToTimeTest, TheStepsFollowTheBackwardHoldRule)
 
     const PropagationResult result = run(1.00, samples, 1.05);
 
-    const Reference expected = apply_steps(x0_, P0_, q_c_, {{s1, 1.02 - 1.00}, {s2, 1.04 - 1.02}, {s3, 1.05 - 1.04}});
+    const Reference expected = apply_steps(x0_, P0_, q_c_, 
+            {{s1, 1.02 - 1.00}, {blend(s1, s2, 0.5), 1.04 - 1.02}, {blend(s2, s3, 0.25), 1.05 - 1.04}});
 
     ASSERT_TRUE(result.ok);
     EXPECT_LT(state_distance(result.state, expected.state), kTol);
     EXPECT_LT(matrix_distance(result.covariance, expected.covariance), kTol * expected.covariance.cwiseAbs().maxCoeff());
-    EXPECT_EQ(result.first_needed, 2u);  // the sample stamped 1.06 straddles t_end
+    EXPECT_EQ(result.first_needed, 1u);  // the next call interpolates between the samples 1.04 and 1.06
 
     // The pose buffer: the pose at t0, then the pose after each step, stamped at the END of the step.
     ASSERT_EQ(buffer_.size(), 4u);
@@ -201,26 +212,27 @@ TEST_F(PropagateToTimeTest, TheStepsFollowTheBackwardHoldRule)
 }
 
 // t0 is NOT a sample time: the first step starts at t0, not at the previous sample, and samples that end at or before
-// t0 (older, or exactly at t0) are not part of this call.
-//   samples at 0.99 and 1.01 (= t0): no step (they end at or before t0)
-//   step 1: [1.01, 1.02] with the sample stamped 1.02
-//   step 2: [1.02, 1.03] with the sample stamped 1.04 (cut)
+// t0 (older, or exactly at t0) give no step. The last one of them is still used: the first step interpolates from it.
+//   samples at 0.98 and 1.00: no step (they end before t0 = 1.01)
+//   step 1: [1.01, 1.02] with the readings at 1.015, 3/4 of the way from 1.00 to 1.02
+//   step 2: [1.02, 1.03] with the readings at 1.025, 1/4 of the way from 1.02 to 1.04 (cut)
 TEST_F(PropagateToTimeTest, TheFirstStepStartsAtT0AndSamplesThatEndBeforeItAreSkipped)
 {
-    const ImuSample stale    = make_sample(0.99, 10);
-    const ImuSample at_t0    = make_sample(1.01, 11);
+    const ImuSample stale    = make_sample(0.98, 10);
+    const ImuSample previous = make_sample(1.00, 11);
     const ImuSample s1       = make_sample(1.02, 1);
     const ImuSample s2       = make_sample(1.04, 2);
-    const std::deque<ImuSample> samples = {stale, at_t0, s1, s2};
+    const std::deque<ImuSample> samples = {stale, previous, s1, s2};
 
     const PropagationResult result = run(1.01, samples, 1.03);
 
-    const Reference expected = apply_steps(x0_, P0_, q_c_, {{s1, 1.02 - 1.01}, {s2, 1.03 - 1.02}});
+    const Reference expected = apply_steps(x0_, P0_, q_c_, 
+            {{blend(previous, s1, 0.75), 1.02 - 1.01}, {blend(s1, s2, 0.25), 1.03 - 1.02}});
 
     ASSERT_TRUE(result.ok);
     EXPECT_LT(state_distance(result.state, expected.state), kTol);
     EXPECT_LT(matrix_distance(result.covariance, expected.covariance), kTol * expected.covariance.cwiseAbs().maxCoeff());
-    EXPECT_EQ(result.first_needed, 3u);
+    EXPECT_EQ(result.first_needed, 2u);
     ASSERT_EQ(buffer_.size(), 3u);  // t0, 1.02, 1.03: nothing for the skipped samples
     EXPECT_EQ(buffer_[0].time_sec, 1.01);
     EXPECT_EQ(buffer_[1].time_sec, 1.02);
@@ -321,15 +333,19 @@ TEST_F(PropagateToTimeTest, SplittingAtASampleTimeGivesTheSameStateAndCovariance
     EXPECT_LT(matrix_distance(second.covariance, direct.covariance), kTol * direct.covariance.cwiseAbs().maxCoeff());
 }
 
-// Chaining two calls at a time INSIDE a sample, dropping the samples that `first_needed` says are no longer needed:
-// the mean is the same as one call (no rotation, so splitting a step does not change the mean). It only works because
-// the straddling sample is kept in the queue: if the caller drops it too, the second call uses the next sample for the
-// interval (t_mid, next stamp] and the result is different.
-TEST_F(PropagateToTimeTest, TheSampleThatStraddlesTheSplitMustBeKeptAndThenTheMeanIsExact)
+// Chaining two calls at a time INSIDE a sample interval, dropping the samples that `first_needed` says are no longer
+// needed. Without rotation the velocity is the integral of linear readings, so splitting an interval does not change it.
+// (The position does change by ~1e-8 m: two steps follow the slope of the acceleration better than one.) It only works
+// because both samples around the split are kept: without the one before it, the second call cannot interpolate its first
+// step; without the one after it, it interpolates over the wrong interval.
+TEST_F(PropagateToTimeTest, BothSamplesAroundTheSplitMustBeKept)
 {
+    constexpr double kSplitPositionTolM  = 1e-7; // ~ slope · Δt³ (3 m/s³, 5 ms), with margin
+    constexpr double kDroppedVelocityMps = 1e-6; // a dropped sample changes the velocity by more than this
+
     std::deque<ImuSample> samples = regular_samples(60);
     remove_rotation(samples, x0_);
-    const double t_mid = kStartSec + 0.0123;  // inside the sample stamped sample_time(3) = 100.015
+    const double t_mid = kStartSec + 0.0123;  // between sample_time(2) = 100.010 and sample_time(3) = 100.015
     const double t_end = kStartSec + 0.1337;
 
     const PropagationResult direct = run(kStartSec, samples, t_end);
@@ -337,37 +353,78 @@ TEST_F(PropagateToTimeTest, TheSampleThatStraddlesTheSplitMustBeKeptAndThenTheMe
     std::deque<Pose>        scratch;
     const PropagationResult first = propagate_to_time(x0_, P0_, kStartSec, samples, t_mid, q_c_, scratch);
     ASSERT_TRUE(first.ok);
-    ASSERT_GT(first.first_needed, 0u);
-    ASSERT_LT(first.first_needed, samples.size());
-    EXPECT_LT(samples[first.first_needed - 1].timestamp_sec, t_mid);  // everything before it ended before t_mid
-    EXPECT_GE(samples[first.first_needed].timestamp_sec, t_mid);      // and it is the straddling one
+    ASSERT_LT(first.first_needed + 1, samples.size());
+    EXPECT_LT(samples[first.first_needed].timestamp_sec, t_mid);      // the last one before t_mid
+    EXPECT_GT(samples[first.first_needed + 1].timestamp_sec, t_mid);  // and the next one is after it
 
-    std::deque<ImuSample> kept(samples.begin() + static_cast<std::ptrdiff_t>(first.first_needed), samples.end());
-    const PropagationResult second = propagate_to_time(first.state, first.covariance, t_mid, kept, t_end, q_c_, scratch);
-
-    // The caller that also drops the straddling sample.
-    std::deque<ImuSample> dropped(samples.begin() + static_cast<std::ptrdiff_t>(first.first_needed) + 1, samples.end());
-    const PropagationResult wrong = propagate_to_time(first.state, first.covariance, t_mid, dropped, t_end, q_c_, scratch);
+    // The second call, after dropping the first `num_dropped` samples.
+    const auto continue_without = [&](std::size_t num_dropped) {
+        const std::deque<ImuSample> kept(samples.begin() + static_cast<std::ptrdiff_t>(num_dropped), samples.end());
+        return propagate_to_time(first.state, first.covariance, t_mid, kept, t_end, q_c_, scratch);
+    };
+    const PropagationResult second         = continue_without(first.first_needed);
+    const PropagationResult without_before = continue_without(first.first_needed + 1);
+    const PropagationResult without_both   = continue_without(first.first_needed + 2);
 
     ASSERT_TRUE(direct.ok);
     ASSERT_TRUE(second.ok);
-    ASSERT_TRUE(wrong.ok);
-    EXPECT_LT(state_distance(second.state, direct.state), kTol);
-    EXPECT_GT(state_distance(wrong.state, direct.state), 1e-10);  // premise: dropping it really matters
+    EXPECT_LT((second.state.v - direct.state.v).norm(), kTol);
+    EXPECT_LT((second.state.p - direct.state.p).norm(), kSplitPositionTolM);
+    EXPECT_GT((without_before.state.v - direct.state.v).norm(), kDroppedVelocityMps);
+    EXPECT_GT((without_both.state.v - direct.state.v).norm(), kDroppedVelocityMps);
 }
 
-// first_needed is the index of the first sample stamped at or after t_end: strictly inside, exactly at a sample time,
-// and exactly at the last sample (the largest t_end that is still covered).
-TEST_F(PropagateToTimeTest, FirstNeededIsTheFirstSampleThatReachesTEnd)
+// Why the readings are averaged: with a smooth motion, the error of the whole propagation is SECOND order in the IMU
+// period, so halving the period divides it by 4. Holding one sample per step (at either end) is first order: by 2.
+// The reference is the same motion with a period 64 times shorter. t_end is inside an interval, so the cut counts too.
+TEST_F(PropagateToTimeTest, TheErrorIsSecondOrderInTheImuPeriod)
+{
+    constexpr double kSpanSecs = 0.4987;
+    constexpr double kMinRatio = 3.5;
+    constexpr double kMaxRatio = 4.5;
+
+    // Readings of a smooth motion as functions of time (~1 rad/s, ~10 m/s²), sampled with the given period from t0 on.
+    const auto propagated = [&](double period_secs) {
+        std::deque<ImuSample> samples;
+        for (int k = 0; samples.empty() || samples.back().timestamp_sec < kStartSec + kSpanSecs; ++k) {
+            const double tau = k * period_secs;
+            ImuSample    sample;
+            sample.timestamp_sec = kStartSec + tau;
+            sample.gyro          = Eigen::Vector3d(std::sin(7.0 * tau), 0.8 * std::cos(5.0 * tau), 0.5 * std::sin(9.0 * tau + 1.0));
+            sample.accel = Eigen::Vector3d(2.0 * std::sin(8.0 * tau), -1.5 * std::cos(6.0 * tau), 9.8 + std::sin(10.0 * tau));
+            samples.push_back(sample);
+        }
+        const PropagationResult result = run(kStartSec, samples, kStartSec + kSpanSecs);
+        EXPECT_TRUE(result.ok);
+        return result.state;
+    };
+
+    const State reference = propagated(kImuPeriodSecs / 64.0);
+    const State coarse    = propagated(kImuPeriodSecs);
+    const State fine      = propagated(kImuPeriodSecs / 2.0);
+
+    const auto expect_second_order = [&](const Eigen::Vector3d& coarse_error, const Eigen::Vector3d& fine_error, const char* name) {
+        const double ratio = coarse_error.norm() / fine_error.norm();
+        EXPECT_GT(ratio, kMinRatio) << name;
+        EXPECT_LT(ratio, kMaxRatio) << name;
+    };
+    expect_second_order(coarse.R.rminus(reference.R).coeffs(), fine.R.rminus(reference.R).coeffs(), "rotation");
+    expect_second_order(coarse.v - reference.v, fine.v - reference.v, "velocity");
+    expect_second_order(coarse.p - reference.p, fine.p - reference.p, "position");
+}
+
+// first_needed is the index of the last sample stamped at or before t_end: strictly inside, exactly at a sample time,
+// exactly at the last sample (the largest t_end that is still covered), and before the first sample (none: 0).
+TEST_F(PropagateToTimeTest, FirstNeededIsTheLastSampleBeforeTEnd)
 {
     const std::deque<ImuSample> samples = regular_samples(10);  // stamped sample_time(1) .. sample_time(10)
 
-    // Inside: between sample 4 (index 3) and sample 5 (index 4).
+    // Inside: between sample 4 (index 3) and sample 5 (index 4). The next call interpolates from sample 4.
     PropagationResult result = run(kStartSec, samples, sample_time(4) + 0.5 * kImuPeriodSecs);
     ASSERT_TRUE(result.ok);
-    EXPECT_EQ(result.first_needed, 4u);
+    EXPECT_EQ(result.first_needed, 3u);
 
-    // Exactly at a sample time: that sample (index 3) ends the last step and is also the first one at or after t_end.
+    // Exactly at a sample time: that sample (index 3) ends the last step, and the next one starts from it.
     result = run(kStartSec, samples, sample_time(4));
     ASSERT_TRUE(result.ok);
     EXPECT_EQ(result.first_needed, 3u);
@@ -376,6 +433,11 @@ TEST_F(PropagateToTimeTest, FirstNeededIsTheFirstSampleThatReachesTEnd)
     result = run(kStartSec, samples, sample_time(10));
     ASSERT_TRUE(result.ok);
     EXPECT_EQ(result.first_needed, 9u);
+
+    // Before the first sample: there is no earlier one to keep.
+    result = run(kStartSec, samples, kStartSec + 0.5 * kImuPeriodSecs);
+    ASSERT_TRUE(result.ok);
+    EXPECT_EQ(result.first_needed, 0u);
 }
 
 // Failure: the samples stop before t_end (the caller must wait for more IMU data). The inputs come back unchanged, the

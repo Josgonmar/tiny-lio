@@ -21,9 +21,9 @@ Eigen::Matrix<double, 1, 6> point_plane_jacobian(
     const Eigen::Vector3d u = I_T_L * lidar_point; // the point in the IMU frame [m]
     const Eigen::Matrix3d R = state.R.rotation();  // IMU -> world
 
-    // (δθ, δp) block order, see the header. nᵀ is a ROW: transpose the normal.
-    jacobian.block<1, 3>(0, 0) = -plane_normal.transpose() * R * manif::skew(u); // [m/rad]
-    jacobian.block<1, 3>(0, 3) = plane_normal.transpose();                       // [m/m]
+    // (δp, δθ) block order, see the header. nᵀ is a ROW: transpose the normal.
+    jacobian.block<1, 3>(0, 0) = plane_normal.transpose() * R;                   // [m/m]
+    jacobian.block<1, 3>(0, 3) = -plane_normal.transpose() * R * manif::skew(u); // [m/rad]
 
     return jacobian;
 }

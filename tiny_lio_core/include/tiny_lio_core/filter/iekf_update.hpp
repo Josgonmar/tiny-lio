@@ -65,12 +65,19 @@ struct IekfResult
 // Posterior covariance. The cost C(s) of gauss_newton_step is the negative log-posterior of the step, a Gaussian whose
 // precision is its Hessian A = JᵀP⁻¹J + HᵀR⁻¹H, so the true state is x_{k} ⊞ u with u ~ N(s, A⁻¹), where x_k is the
 // LAST linearized iterate and s its step. The filter needs the error e in the tangent space of the RETURNED state,
-// x = (x_k ⊞ s) ⊞ e. For the vector blocks e = u − s. For the rotation, Exp(u_θ) = Exp(s_θ) Exp(e_θ) and BCH give
-// e_θ ≈ J_r(s_θ) (u_θ − s_θ), so
+// x = (x_k ⊞ s) ⊞ e. For the biases and gravity e = u − s. For the extended pose, with u = s + d and d small,
 //
-//   T = blkdiag( J_r(s_θ), I₁₅ ),     covariance = T A⁻¹ Tᵀ     (symmetrized: (C + Cᵀ)/2)
+//   e = Log( (X_k Exp(s))⁻¹ X_k Exp(u) ) = Log( Exp(s)⁻¹ Exp(s + d) ) ≈ Log( Exp(s)⁻¹ Exp(s) Exp(J_r(s) d) ) = J_r(s) d
 //
-// T is within ½‖s_θ‖ of the identity: negligible once converged (‖s_θ‖ < 1e-3), noticeable if the loop stops at
+// so, with s_X = (s_p, s_θ, s_v) the first 9 entries of s,
+//
+//   T = blkdiag( J_r(s_X), I₉ ),     covariance = T A⁻¹ Tᵀ     (symmetrized: (C + Cᵀ)/2)
+//
+// It is J_r and not J_r⁻¹ as in prior_jacobian because the direction is the opposite one: there a step applied on the
+// group is expressed as a change of the tangent vector; here a change of the tangent vector (d) is expressed as a
+// step (e).
+//
+// T is within ~½‖s_X‖ of the identity: negligible once converged (‖s_θ‖, ‖s_p‖ < 1e-3), noticeable if the loop stops at
 // max_iterations. The Joseph form is not needed: A⁻¹ is the inverse of a SUM of positive semi-definite matrices, so it
 // is symmetric positive definite by construction (there is no subtraction (I − KH)P that could lose it).
 //

@@ -86,11 +86,11 @@ IekfResult iekf_update(
         const state::State::Cov A_inv = information_factorization.solve(state::State::Cov::Identity());
 
         // The returned state is x_k ⊞ s, so the error has to be expressed in ITS tangent space: e = T (u − s), with
-        // T = blkdiag(J_r(s_θ), I₁₅) (BCH on the rotation, additive on the rest). T is the RIGHT Jacobian (rjac), not
-        // its inverse like in prior_jacobian.
-        const manif::SO3Tangentd step_rotation                    = last_step.segment<3>(state::State::Idx::R);
-        state::State::Cov        T                                = state::State::Cov::Identity();
-        T.block<3, 3>(state::State::Idx::R, state::State::Idx::R) = step_rotation.rjac();
+        // T = blkdiag(J_r(s_X), I₉), s_X = the SE_2(3) part of s (BCH on the extended pose, additive on the rest). T is
+        // the RIGHT Jacobian (rjac), not its inverse like in prior_jacobian: see iekf_update.hpp.
+        const manif::SE_2_3Tangentd step_xi                       = last_step.segment<9>(state::State::Idx::P);
+        state::State::Cov           T                             = state::State::Cov::Identity();
+        T.block<9, 9>(state::State::Idx::P, state::State::Idx::P) = step_xi.rjac();
 
         // T A⁻¹ Tᵀ is symmetric positive definite up to rounding: symmetrize so that later factorizations see an
         // exactly symmetric matrix.
