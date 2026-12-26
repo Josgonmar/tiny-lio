@@ -17,7 +17,8 @@ namespace tiny_lio_core::filter {
 //   p_I = R_IL p_L + p_IL                 the point in the IMU frame [m]     (called u below)
 //   p_W = R p_I + p                       the point in the world frame [m]
 //
-// Convention of the error state: right perturbation, R ⊞ δθ = R Exp(δθ) (δθ in the BODY frame), p ⊞ δp = p + δp
+// Convention of the error state: right perturbation, R ⊞ δθ = R Exp(δθ) (δθ in the BODY frame),
+// p ⊞ δp = p + R J_l(δθ) δp ≈ p + R δp (δp in the BODY frame too: it is the ρ of SE_2(3))
 // (see state.hpp).
 
 // p_W(x) = R (R_IL p_L + p_IL) + p: the LiDAR point `lidar_point` [m] (frame L, deskewed to the scan reference
@@ -31,16 +32,17 @@ Eigen::Vector3d lidar_point_to_world(
 //
 //   H_j = ∂r/∂δx   (1×18),   but only the rotation and position blocks are non-zero: r does not depend on
 //                            v, b_g, b_a, g (they act on the pose only through the propagation). So this
-//                            function returns the 1×6 block for (δθ, δp), in that order, and the caller
-//                            places it at State::Idx::R and State::Idx::P of the 18 columns.
+//                            function returns the 1×6 block for (δp, δθ), in that order, and the caller
+//                            places it at State::Idx::P and State::Idx::R of the 18 columns.
 //
-// First order, with R ⊞ δθ = R Exp(δθ) ≈ R (I + [δθ]×) and u = R_IL p_L + p_IL:
+// First order, with u = R_IL p_L + p_IL, R ⊞ δθ ≈ R (I + [δθ]×) and p ⊞ δp ≈ p + R δp:
 //
-//   δr = nᵀ ( R [δθ]× u + δp )  =  −nᵀ R [u]× δθ  +  nᵀ δp
+//   δr = nᵀ ( R [δθ]× u + R δp )  =  nᵀ R δp  −  nᵀ R [u]× δθ
 //
-//   H_j = [ −nᵀ R [u]× ,  nᵀ ]      units: [ m/rad , m/m ]
+//   H_j = [ nᵀ R ,  −nᵀ R [u]× ]      units: [ m/m , m/rad ]
 //
-// (Equivalently −nᵀ [R u]× R, using R [u]× Rᵀ = [R u]×.)
+// nᵀ R = (Rᵀ n)ᵀ is the normal seen in the BODY frame, which is where δp and δθ live.
+// (The rotation block is equivalently −nᵀ [R u]× R, using R [u]× Rᵀ = [R u]×.)
 //
 // lidar_point : p_L [m], the SAME point that was matched.
 // plane_normal: n, unit, in the world frame. Its sign must be the one used for the residual r the match

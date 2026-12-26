@@ -97,43 +97,37 @@ TEST(MeasurementModelTest, LidarPointToWorldHandComputed)
 }
 
 // What it checks: the Jacobian on hand-computed cases (identity extrinsics, p_L = u = (1, 0, 0)).
-//   R = I, n = z:  H_θ = −nᵀ R [u]× = −(0,1,0)... row 3 of [u]× is (0, 1, 0), so H_θ = (0, −1, 0)
-//      (rotating about y by δ moves (1,0,0) to z = −δ);   H_p = (0, 0, 1).
-//   R = Rz(90°), n = x:  nᵀ R = (0, −1, 0), times [u]× gives (0, 0, 1), so H_θ = (0, 0, −1)
-//      (a BODY rotation about z by δ moves u to (1, δ, 0), which the world sees as (−δ, 1, 0): r changes by −δ);
-//      H_p = (1, 0, 0).
-// The second case has R ≠ I, so it catches a missing or misplaced R in the rotation block.
+//   R = I, n = z:  H_p = nᵀ R = (0, 0, 1);  H_θ = −nᵀ R [u]×: row 3 of [u]× is (0, 1, 0), so H_θ = (0, −1, 0)
+//      (rotating about y by δ moves (1,0,0) to z = −δ).
+//   R = Rz(90°), n = x:  H_p = nᵀ R = (0, −1, 0) (world x is body −y: moving forward along body y moves the point along
+//      world −x);  times [u]× gives (0, 0, 1), so H_θ = (0, 0, −1) (a BODY rotation about z by δ moves u to (1, δ, 0),
+//      which the world sees as (−δ, 1, 0): r changes by −δ).
+// The second case has R ≠ I, so it catches a missing or misplaced R in both blocks.
 TEST(MeasurementModelTest, JacobianHandComputed)
 {
+    using Row6 = Eigen::Matrix<double, 1, 6>;
+
     const Eigen::Isometry3d identity_extrinsics = Eigen::Isometry3d::Identity();
     const Eigen::Vector3d   point(1.0, 0.0, 0.0);
 
-    const State                       identity_state;
-    const Eigen::Matrix<double, 1, 6> h1 =
-            point_plane_jacobian(identity_state, identity_extrinsics, point, Eigen::Vector3d::UnitZ());
-    EXPECT_NEAR(h1(0), 0.0, kTol);
-    EXPECT_NEAR(h1(1), -1.0, kTol);
-    EXPECT_NEAR(h1(2), 0.0, kTol);
-    EXPECT_NEAR(h1(3), 0.0, kTol);
-    EXPECT_NEAR(h1(4), 0.0, kTol);
-    EXPECT_NEAR(h1(5), 1.0, kTol);
+    const State identity_state;
+    const Row6  h1 = point_plane_jacobian(identity_state, identity_extrinsics, point, Eigen::Vector3d::UnitZ());
+    Row6        expected1;
+    expected1 << 0.0, 0.0, 1.0, 0.0, -1.0, 0.0; // (δp, δθ)
+    EXPECT_LT((h1 - expected1).cwiseAbs().maxCoeff(), kTol);
 
     State rotated;
-    rotated.R = manif::SO3d(Eigen::Quaterniond(Eigen::AngleAxisd(kHalfPi, Eigen::Vector3d::UnitZ())));
-    const Eigen::Matrix<double, 1, 6> h2 =
-            point_plane_jacobian(rotated, identity_extrinsics, point, Eigen::Vector3d::UnitX());
-    EXPECT_NEAR(h2(0), 0.0, kTol);
-    EXPECT_NEAR(h2(1), 0.0, kTol);
-    EXPECT_NEAR(h2(2), -1.0, kTol);
-    EXPECT_NEAR(h2(3), 1.0, kTol);
-    EXPECT_NEAR(h2(4), 0.0, kTol);
-    EXPECT_NEAR(h2(5), 0.0, kTol);
+    rotated.R      = manif::SO3d(Eigen::Quaterniond(Eigen::AngleAxisd(kHalfPi, Eigen::Vector3d::UnitZ())));
+    const Row6 h2 = point_plane_jacobian(rotated, identity_extrinsics, point, Eigen::Vector3d::UnitX());
+    Row6       expected2;
+    expected2 << 0.0, -1.0, 0.0, 0.0, 0.0, -1.0;
+    EXPECT_LT((h2 - expected2).cwiseAbs().maxCoeff(), kTol);
 }
 
 // What it checks: the Jacobian against central finite differences of the real residual, column by column,
 // with a random state, a random extrinsic, a random point (up to 50 m, so the rotation block is large) and a
-// random plane, for 50 trials. The perturbation goes through State::boxplus (RIGHT perturbation on R, additive on
-// p), the same one the filter uses. Validates the sign, where R goes, the extrinsics and the column order.
+// random plane, for 50 trials. The perturbation goes through State::boxplus (RIGHT perturbation of
+// SE_2(3)), the same one the filter uses. Validates the sign, where R goes, the extrinsics and the column order.
 TEST(MeasurementModelTest, JacobianMatchesFiniteDifferences)
 {
     std::mt19937 rng(kSeed);
@@ -151,8 +145,8 @@ TEST(MeasurementModelTest, JacobianMatchesFiniteDifferences)
         for (int column = 0; column < 6; ++column)
         {
             State::Tangent delta = State::Tangent::Zero();
-            // Column 0..2 is δθ at State::Idx::R .. , column 3..5 is δp at State::Idx::P ..
-            const int index = (column < 3) ? State::Idx::R + column : State::Idx::P + (column - 3);
+            // Column 0..2 is δp at State::Idx::P .. , column 3..5 is δθ at State::Idx::R ..
+            const int index = (column < 3) ? State::Idx::P + column : State::Idx::R + (column - 3);
             delta(index)    = kFiniteDiffStep;
 
             const double plus  = residual(perturbed(state, delta), I_T_L, lidar_point, normal, center);
@@ -167,7 +161,7 @@ TEST(MeasurementModelTest, JacobianMatchesFiniteDifferences)
 }
 
 // What it checks: the residual does not depend on v, b_g, b_a, g: perturbing those blocks leaves r exactly
-// unchanged. This is what justifies returning only the (δθ, δp) 1×6 block (the other 12 columns are zero).
+// unchanged. This is what justifies returning only the (δp, δθ) 1×6 block (the other 12 columns are zero).
 TEST(MeasurementModelTest, ResidualDoesNotDependOnTheOtherBlocks)
 {
     std::mt19937            rng(kSeed);
@@ -205,8 +199,8 @@ TEST(MeasurementModelTest, FlippingTheNormalFlipsTheJacobian)
     EXPECT_GT(h.norm(), 0.0); // not trivially zero
 }
 
-// What it checks: the structure of the two blocks. The position block is the normal itself, whatever the rotation or
-// the extrinsics. The rotation block annihilates u = R_IL p_L + p_IL (the point in the IMU frame): a body rotation
+// What it checks: the structure of the two blocks. The position block is the normal in the body frame, Rᵀ n, whatever
+// the point or the extrinsics. The rotation block annihilates u = R_IL p_L + p_IL (the point in the IMU frame): a body rotation
 // about the axis u does not move the point, so it cannot change r: H_θ · u = 0.
 TEST(MeasurementModelTest, StructureOfTheBlocks)
 {
@@ -218,9 +212,10 @@ TEST(MeasurementModelTest, StructureOfTheBlocks)
 
     const Eigen::Matrix<double, 1, 6> h = point_plane_jacobian(state, I_T_L, lidar_point, normal);
 
-    EXPECT_LT((h.rightCols<3>().transpose() - normal).norm(), kTol);
+    const Eigen::Vector3d normal_body = state.R.rotation().transpose() * normal;
+    EXPECT_LT((h.leftCols<3>().transpose() - normal_body).norm(), kTol);
 
     const Eigen::Vector3d u       = I_T_L * lidar_point;
-    const double          along_u = h.leftCols<3>().dot(u); // −nᵀ R [u]× u = −nᵀ R (u × u) = 0
+    const double          along_u = h.rightCols<3>().dot(u); // −nᵀ R [u]× u = −nᵀ R (u × u) = 0
     EXPECT_NEAR(along_u, 0.0, kTol * (1.0 + u.norm() * kMaxPointRangeM));
 }

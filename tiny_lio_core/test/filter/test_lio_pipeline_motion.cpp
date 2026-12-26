@@ -267,15 +267,16 @@ tiny_lio_core::state::NoiseCov consistent_noise_density()
     return q_c;
 }
 
-// NEES of the pose: e = (δθ, δp) with x_true = x_est ⊞ e (R_true = R_est Exp(δθ), p_true = p_est + δp), the convention of the
-// filter's covariance, and NEES = eᵀ P_pose⁻¹ e. For a consistent filter it is χ² with 6 degrees of freedom: mean 6.
+// NEES of the pose: e = (δp, δθ) with x_true = x_est ⊞ e (p_true ≈ p_est + R_est δp, R_true = R_est Exp(δθ)), the convention of
+// the filter's covariance (both errors in the body frame, J_l(δθ) ≈ I for these small angles), and NEES = eᵀ P_pose⁻¹ e. For a consistent filter it is χ² with 6 degrees of freedom: mean 6.
 double pose_nees(const LioPipeline& lio, double t_sec)
 {
     const Motion          truth = true_motion(t_sec);
-    const Eigen::AngleAxisd relative(lio.state().R.rotation().transpose() * truth.R);
+    const Eigen::Matrix3d   R_est_transposed = lio.state().R.rotation().transpose(); // world -> body
+    const Eigen::AngleAxisd relative(R_est_transposed * truth.R);
     Eigen::Matrix<double, 6, 1> error;
-    error.head<3>() = relative.axis() * relative.angle();
-    error.tail<3>() = truth.p - lio.state().p;
+    error.segment<3>(State::Idx::P) = R_est_transposed * (truth.p - lio.state().p);
+    error.segment<3>(State::Idx::R) = relative.axis() * relative.angle();
     const Eigen::Matrix<double, 6, 6> P = lio.covariance().topLeftCorner<6, 6>();
     return error.dot(P.ldlt().solve(error));
 }

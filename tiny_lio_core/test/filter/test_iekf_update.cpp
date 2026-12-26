@@ -459,7 +459,7 @@ TEST_F(IekfUpdateTest, CovarianceIsStatisticallyConsistentWithTheActualError)
     constexpr double kSigmaPositionM   = 2e-2;
 
     State::Cov P = prior_covariance();
-    P.topLeftCorner(3, 3) = std::pow(kSigmaRotationRad, 2) * Eigen::Matrix3d::Identity();
+    P.block<3, 3>(Idx::R, Idx::R) = std::pow(kSigmaRotationRad, 2) * Eigen::Matrix3d::Identity();
     P.block<3, 3>(Idx::P, Idx::P) = std::pow(kSigmaPositionM, 2) * Eigen::Matrix3d::Identity();
 
     std::mt19937                     rng(kSeed);

@@ -98,7 +98,7 @@ TEST_F(CovarianceTest, StaysSymmetricAndPositiveSemiDefinite)
 
 // Hand-computed, noise only: with P_0 = 0 the first term vanishes, so P_1 = G Q_c Gᵀ Δt.
 //   rotation block: (−I) σ_g² (−I)ᵀ Δt        = σ_g² Δt I
-//   velocity block: (−R̂) σ_a² (−R̂)ᵀ Δt       = σ_a² Δt R̂R̂ᵀ = σ_a² Δt I   (R̂ cancels!)
+//   velocity block: (−I) σ_a² (−I)ᵀ Δt        = σ_a² Δt I
 //   bias blocks   : σ_bg² Δt I, σ_ba² Δt I
 //   everything else (position, gravity, cross terms) is exactly 0.
 TEST_F(CovarianceTest, NoiseOnlyStepMatchesHandComputation)
@@ -118,8 +118,12 @@ TEST_F(CovarianceTest, NoiseOnlyStepMatchesHandComputation)
 }
 
 // Hand-computed, transport only: Q_c = 0 and P_0 = s·I on the velocity block, zero elsewhere.
-// The velocity column of F_d is (position row: Δt I, velocity row: I), so
-//   P_1 = F_d P_0 F_dᵀ :   P_pp = s Δt² I,   P_pv = P_vp = s Δt I,   P_vv = s I,   rest 0.
+// Only the velocity column of F_d matters: Δt I in the position row and A = I − [ω̂]× Δt in the velocity row (the body
+// axes of δv turn during the step). With [ω̂]×ᵀ = −[ω̂]×, P_1 = F_d P_0 F_dᵀ is
+//   P_pp = s Δt² I
+//   P_pv = s Δt Aᵀ = s Δt (I + [ω̂]× Δt),   P_vp = P_pvᵀ = s Δt (I − [ω̂]× Δt)
+//   P_vv = s A Aᵀ  = s (I − [ω̂]×² Δt²)
+//   rest 0.
 // This checks the transposition (F_dᵀ) and that velocity uncertainty leaks into position.
 TEST_F(CovarianceTest, TransportOnlyStepMatchesHandComputation)
 {
@@ -135,11 +139,12 @@ TEST_F(CovarianceTest, TransportOnlyStepMatchesHandComputation)
             = propagate_covariance(state, imu_sample, covariance_before, NoiseCov::Zero(), kStepSecs);
 
     const Eigen::Matrix3d identity_3x3 = Eigen::Matrix3d::Identity();
+    const Eigen::Matrix3d omega_step   = manif::skew(imu_sample.gyro - state.bg) * kStepSecs; // [ω̂]× Δt [rad]
     State::Cov            expected     = State::Cov::Zero();
     expected.block<3, 3>(State::Idx::P, State::Idx::P) = kVelocityVariance * kStepSecs * kStepSecs * identity_3x3;
-    expected.block<3, 3>(State::Idx::P, State::Idx::V) = kVelocityVariance * kStepSecs * identity_3x3;
-    expected.block<3, 3>(State::Idx::V, State::Idx::P) = kVelocityVariance * kStepSecs * identity_3x3;
-    expected.block<3, 3>(State::Idx::V, State::Idx::V) = kVelocityVariance * identity_3x3;
+    expected.block<3, 3>(State::Idx::P, State::Idx::V) = kVelocityVariance * kStepSecs * (identity_3x3 + omega_step);
+    expected.block<3, 3>(State::Idx::V, State::Idx::P) = kVelocityVariance * kStepSecs * (identity_3x3 - omega_step);
+    expected.block<3, 3>(State::Idx::V, State::Idx::V) = kVelocityVariance * (identity_3x3 - omega_step * omega_step);
 
     EXPECT_LT((covariance - expected).norm(), kTol);
 }

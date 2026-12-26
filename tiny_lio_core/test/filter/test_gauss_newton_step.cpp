@@ -55,17 +55,17 @@ State::Cov random_covariance(std::mt19937& rng)
 }
 
 // A linear measurement model in the vector part of the state: planes (n_j, c_j) and the residual of the point
-// p_L = 0 placed at the IMU origin, r_j(x) = n_jᵀ (p − c_j). Its Jacobian is h_j = [0₃ | n_jᵀ], EXACT for any
-// state (no rotation dependence), so the problem is exactly linear and J = I as long as there is no rotation error.
+// p_L = 0 placed at the IMU origin, r_j(x) = n_jᵀ (p − c_j). Its Jacobian is h_j = [n_jᵀ R | 0₃] (δp is in the
+// body frame), and p ⊞ δp = p + R δp is exactly linear in δp as long as there is no rotation error.
 struct PositionPlane {
     Eigen::Vector3d normal;
     Eigen::Vector3d center;
     double          variance_m2;
 
-    Row6 jacobian() const
+    Row6 jacobian(const State& x) const
     {
         Row6 h = Row6::Zero();
-        h.tail<3>() = normal.transpose();
+        h.head<3>() = normal.transpose() * x.R.rotation();
         return h;
     }
     double residual_m(const State& x) const { return normal.dot(x.p - center); }
@@ -92,13 +92,13 @@ MeasurementAccumulator accumulate_at(const std::vector<PositionPlane>& planes, c
 {
     MeasurementAccumulator acc;
     for (const PositionPlane& plane : planes) {
-        acc.add(plane.jacobian(), plane.residual_m(x), plane.variance_m2);
+        acc.add(plane.jacobian(x), plane.residual_m(x), plane.variance_m2);
     }
     return acc;
 }
 
 // Textbook dense Kalman correction for the same stacked problem at x_prior: s = K z, K = P Hᵀ (H P Hᵀ + R)⁻¹,
-// with the dense N×18 H = [0 | n_jᵀ | 0], z_j = −r_j(x_prior) and R = diag(σ²). Needs an N×N inverse: only for tests.
+// with the dense N×18 H = [n_jᵀ R | 0], z_j = −r_j(x_prior) and R = diag(σ²). Needs an N×N inverse: only for tests.
 State::Tangent dense_kalman_correction(
         const std::vector<PositionPlane>& planes, const State& x_prior, const State::Cov& P)
 {
@@ -108,7 +108,7 @@ State::Tangent dense_kalman_correction(
     Eigen::MatrixXd R = Eigen::MatrixXd::Zero(n, n);
     for (int j = 0; j < n; ++j) {
         const PositionPlane& plane = planes[static_cast<std::size_t>(j)];
-        H.block(j, Idx::P, 1, 3)   = plane.normal.transpose();
+        H.block(j, Idx::P, 1, 3)   = plane.normal.transpose() * x_prior.R.rotation();
         z(j)                       = -plane.residual_m(x_prior);
         R(j, j)                    = plane.variance_m2;
     }
@@ -246,7 +246,7 @@ TEST(GaussNewtonStepTest, StepSolvesTheNormalEquationsOfTheTrueNonlinearPrior)
     }
 }
 
-// The measurements only add information in the (δθ, δp) block: everything else of A is the prior's (with J = I here).
+// The measurements only add information in the (δp, δθ) block: everything else of A is the prior's (with J = I here).
 TEST(GaussNewtonStepTest, MeasurementsOnlyChangeTheTopLeftBlockOfTheInformation)
 {
     std::mt19937     rng(kSeed);

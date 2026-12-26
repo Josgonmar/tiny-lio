@@ -43,14 +43,14 @@ double max_abs(const Eigen::Matrix3d& m)
     return m.cwiseAbs().maxCoeff();
 }
 
-// ∂p_W/∂(δθ, δp) (3×6) by central finite differences of p_W(x ⊞ δ), with the library's own boxplus: it checks the
-// right-perturbation convention and the column order (δθ, δp) of the 6×6 pose block at the same time.
+// ∂p_W/∂(δp, δθ) (3×6) by central finite differences of p_W(x ⊞ δ), with the library's own boxplus: it checks the
+// right-perturbation convention and the column order (δp, δθ) of the 6×6 pose block at the same time.
 Mat36 world_point_jacobian_by_fd(const State& x, const Eigen::Isometry3d& I_T_L, const Eigen::Vector3d& p_L)
 {
     Mat36 jacobian;
     for (int k = 0; k < 6; ++k) {
         State::Tangent delta = State::Tangent::Zero();
-        delta(k)             = kFdStep;  // k = 0..2: δθ, k = 3..5: δp (State::Idx::R = 0, State::Idx::P = 3)
+        delta(k)             = kFdStep;  // k = 0..2: δp, k = 3..5: δθ (State::Idx::P = 0, State::Idx::R = 3)
         const Eigen::Vector3d plus  = lidar_point_to_world(x.boxplus(delta), I_T_L, p_L);
         const Eigen::Vector3d minus = lidar_point_to_world(x.boxplus(-delta), I_T_L, p_L);
         jacobian.col(k)             = (plus - minus) / (2.0 * kFdStep);
@@ -94,7 +94,7 @@ class ScanToMapPointsTest : public ::testing::Test
         params_.sigmas.bearing_rad = kSensorBearingSigmaRad;
         params_.min_range_m        = kMinRangeM;
 
-        // A pose covariance with ALL its blocks non-zero (θθ, pp and the θ–p cross-covariance): D (B Bᵀ/6 + 0.1 I) D.
+        // A pose covariance with ALL its blocks non-zero (pp, θθ and the θ–p cross-covariance): D (B Bᵀ/6 + 0.1 I) D.
         std::uniform_real_distribution<double> unit(-1.0, 1.0);
         Mat6                                   B;
         for (int r = 0; r < 6; ++r) {
@@ -103,7 +103,7 @@ class ScanToMapPointsTest : public ::testing::Test
             }
         }
         Eigen::Matrix<double, 6, 1> scale;
-        scale << kPoseSigmaRotRad, kPoseSigmaRotRad, kPoseSigmaRotRad, kPoseSigmaPosM, kPoseSigmaPosM, kPoseSigmaPosM;
+        scale << kPoseSigmaPosM, kPoseSigmaPosM, kPoseSigmaPosM, kPoseSigmaRotRad, kPoseSigmaRotRad, kPoseSigmaRotRad;
         const Mat6 correlation = B * B.transpose() / 6.0 + 0.1 * Mat6::Identity();
         P_pose_                = scale.asDiagonal() * correlation * scale.asDiagonal();
     }
@@ -161,8 +161,8 @@ TEST_F(ScanToMapPointsTest, WithoutPoseUncertaintyTheCovarianceIsTheSensorCovari
     }
 }
 
-// With a perfect sensor the map covariance is only the pose term, and it must be J P Jᵀ with J = ∂p_W/∂(δθ, δp)
-// measured by finite differences through State::boxplus (independent of the formula −R[u]× | I₃ and of its sign,
+// With a perfect sensor the map covariance is only the pose term, and it must be J P Jᵀ with J = ∂p_W/∂(δp, δθ)
+// measured by finite differences through State::boxplus (independent of the formula R | −R[u]× and of its sign,
 // of the left multiplication by R, and of the column order of the 6×6 block). P_pose has a full θ–p cross block.
 TEST_F(ScanToMapPointsTest, PoseTermIsTheFiniteDifferenceJacobianSandwichingThePoseCovariance)
 {
@@ -196,7 +196,7 @@ TEST_F(ScanToMapPointsTest, TheCrossCovarianceBetweenRotationAndPositionIsUsed)
 // Hand-computed case, R = Rz(90°), p_L = (1,0,0), extrinsics = identity. The world point is R p_L + p = (0,1,0) + p
 // and u = (1,0,0). For P_pose = diag(σθ² I, σp² I):
 //
-//   G P Gᵀ = σθ² R [u]× [u]×ᵀ Rᵀ + σp² I = σθ² (|u|² I − u_W u_Wᵀ) + σp² I,   u_W = R u = (0,1,0)
+//   G P Gᵀ = σθ² R [u]× [u]×ᵀ Rᵀ + σp² R Rᵀ = σθ² (|u|² I − u_W u_Wᵀ) + σp² I,   u_W = R u = (0,1,0)
 //          = σθ² diag(1, 0, 1) + σp² I
 //
 // i.e. a rotation error moves the point perpendicular to its lever arm (x and z) and not along it (y). Without the
@@ -211,8 +211,8 @@ TEST(ScanToMapPointsHandCase, RotationErrorMovesThePointPerpendicularToTheLeverA
     x.p = Eigen::Vector3d(1.0, 2.0, 3.0);
 
     Mat6 P = Mat6::Zero();
-    P.topLeftCorner<3, 3>().diagonal().setConstant(kSigmaRotRad * kSigmaRotRad);
-    P.bottomRightCorner<3, 3>().diagonal().setConstant(kSigmaPosM * kSigmaPosM);
+    P.block<3, 3>(State::Idx::R, State::Idx::R).diagonal().setConstant(kSigmaRotRad * kSigmaRotRad);
+    P.block<3, 3>(State::Idx::P, State::Idx::P).diagonal().setConstant(kSigmaPosM * kSigmaPosM);
 
     PointCloud scan;
     scan.points.push_back(make_point(Eigen::Vector3d(1.0, 0.0, 0.0)));
@@ -242,9 +242,9 @@ TEST_F(ScanToMapPointsTest, RotationUncertaintyGrowsWithTheLeverArmAndPositionUn
     constexpr double kSigmaPosM   = 0.04;
 
     Mat6 P_rot = Mat6::Zero();
-    P_rot.topLeftCorner<3, 3>().diagonal().setConstant(kSigmaRotRad * kSigmaRotRad);
+    P_rot.block<3, 3>(State::Idx::R, State::Idx::R).diagonal().setConstant(kSigmaRotRad * kSigmaRotRad);
     Mat6 P_pos = Mat6::Zero();
-    P_pos.bottomRightCorner<3, 3>().diagonal().setConstant(kSigmaPosM * kSigmaPosM);
+    P_pos.block<3, 3>(State::Idx::P, State::Idx::P).diagonal().setConstant(kSigmaPosM * kSigmaPosM);
 
     const std::vector<MapPoint> rot = build(P_rot, no_sensor_noise());
     const std::vector<MapPoint> pos = build(P_pos, no_sensor_noise());

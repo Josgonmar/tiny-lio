@@ -1,6 +1,5 @@
 #include "tiny_lio_core/state/imu.hpp"
 
-
 namespace tiny_lio_core::state {
 
 // Discrete mean propagation, with ω = ω_m − b_g and a_w = R_k (a_m − b_a) + g:
@@ -40,26 +39,34 @@ State::Cov error_state_transition(const State& state, const ImuSample& imu_sampl
     const Eigen::Vector3d omega_corrected = imu_sample.gyro - state.bg;  // ω̂ [rad/s]
     const Eigen::Vector3d accel_corrected = imu_sample.accel - state.ba; // a  [m/s²]
 
-    const Eigen::Matrix3d rotation_matrix = state.R.rotation(); // R̂ as a 3x3 matrix, computed once
-    const Eigen::Matrix3d identity_3x3    = Eigen::Matrix3d::Identity();
+    const Eigen::Matrix3d identity_3x3        = Eigen::Matrix3d::Identity();
+    const Eigen::Matrix3d omega_skewsymmetric = manif::skew(omega_corrected); // [ω̂]×, shared by the three pose blocks
 
     // Continuous-time error dynamics  δx_dot = F δx + G n  (noise handled elsewhere).
-    // F starts as ZERO: the bias and gravity rows (and every diagonal block) have no continuous
-    // term, because their derivative does not depend on the error state. Their "stay the same"
-    // behaviour comes from the identity added in F_d below, NOT from F.
+    // F starts as ZERO: the bias and gravity rows have no continuous term, because their derivative
+    // does not depend on the error state. Their "stay the same" behaviour comes from the identity
+    // added in F_d below, NOT from F.
+    //
+    // δp, δθ and δv are the SE_2(3) errors, all in the BODY frame (δp = R̂ᵀ (p − p̂), δv = R̂ᵀ (v − v̂), to first
+    // order; ρ and ν in state.hpp). These axes turn with the IMU, so the components of the errors change even if the
+    // errors do not: d/dt R̂ᵀ = −[ω̂]× R̂ᵀ puts the same −[ω̂]× in the three diagonal blocks.
     State::Cov F = State::Cov::Zero();
 
     // δθ_dot = −[ω̂]× δθ − δb_g            (rotation error turns with the body; bias error drives it)
-    F.block<3, 3>(State::Idx::R, State::Idx::R)  = -manif::skew(omega_corrected);
+    F.block<3, 3>(State::Idx::R, State::Idx::R)  = -omega_skewsymmetric;
     F.block<3, 3>(State::Idx::R, State::Idx::BG) = -identity_3x3;
 
-    // δp_dot = δv
+    // δp_dot = −[ω̂]× δp + δv
+    F.block<3, 3>(State::Idx::P, State::Idx::P) = -omega_skewsymmetric;
     F.block<3, 3>(State::Idx::P, State::Idx::V) = identity_3x3;
 
-    // δv_dot = −R̂[a]× δθ − R̂ δb_a + δg   (a tilted measurement, accel bias error, gravity error)
-    F.block<3, 3>(State::Idx::V, State::Idx::R)  = -rotation_matrix * manif::skew(accel_corrected);
-    F.block<3, 3>(State::Idx::V, State::Idx::BA) = -rotation_matrix;
-    F.block<3, 3>(State::Idx::V, State::Idx::G)  = identity_3x3;
+    // δv_dot = −[ω̂]× δv − [a]× δθ − δb_a + R̂ᵀ δg   (a tilted measurement, accel bias error, gravity error)
+    // The measurement and its bias are already in the body frame, so they need no rotation. Gravity is the only
+    // world-frame vector here: R̂ᵀ takes it to the body frame, and it is the only place where F depends on R̂.
+    F.block<3, 3>(State::Idx::V, State::Idx::R)  = -manif::skew(accel_corrected);
+    F.block<3, 3>(State::Idx::V, State::Idx::V)  = -omega_skewsymmetric;
+    F.block<3, 3>(State::Idx::V, State::Idx::BA) = -identity_3x3;
+    F.block<3, 3>(State::Idx::V, State::Idx::G)  = state.R.rotation().transpose();
 
     // δb_g_dot = n_bg, δb_a_dot = n_ba, δg_dot = 0  ->  those rows of F stay zero.
 
@@ -71,7 +78,7 @@ State::Cov error_state_transition(const State& state, const ImuSample& imu_sampl
     return F_d;
 }
 
-NoiseJacobian noise_jacobian(const State& state)
+NoiseJacobian noise_jacobian()
 {
     // Zero everywhere except the four blocks below: position and gravity have no noise input,
     // and each noise drives exactly one row block.
@@ -82,8 +89,8 @@ NoiseJacobian noise_jacobian(const State& state)
     // δθ_dot = … − n_g            (the true rate is ω_m − b_g − n_g, hence the minus sign)
     G.block<3, 3>(State::Idx::R, NoiseIdx::NG) = -identity_3x3;
 
-    // δv_dot = … − R̂ n_a         (accel noise is in the IMU frame; R̂ takes it to the world frame)
-    G.block<3, 3>(State::Idx::V, NoiseIdx::NA) = -state.R.rotation();
+    // δv_dot = … − n_a            (accel noise and δv are both in the IMU frame: no rotation. Minus sign as above)
+    G.block<3, 3>(State::Idx::V, NoiseIdx::NA) = -identity_3x3;
 
     // δb_g_dot = n_bg,  δb_a_dot = n_ba     (bias random walks)
     G.block<3, 3>(State::Idx::BG, NoiseIdx::NBG) = identity_3x3;
@@ -103,7 +110,7 @@ State::Cov propagate_covariance(
     const State::Cov F_d = error_state_transition(state, imu_sample, dt_secs);
 
     // G: noise Jacobian (18x12), maps the IMU noise vector n into the error-state rates. No Δt.
-    const NoiseJacobian G = noise_jacobian(state);
+    const NoiseJacobian G = noise_jacobian();
 
     // P_{k+1} (18x18) = F_d P_k F_dᵀ                 <- existing uncertainty, transported
     //                 + G Q_c Gᵀ Δt                  <- new uncertainty injected during the step
